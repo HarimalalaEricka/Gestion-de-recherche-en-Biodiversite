@@ -1,52 +1,97 @@
 <script setup>
 import { usePage } from '../../composables/usePage'
-import { ref, computed } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
+import { insertItem, getItems, getItemById } from '../../services/api'
 import SearchSelect from '../../components/SearchSelect.vue'
 
 usePage()
 const route = useRoute()
 
 const idOccurrence = Number(route.params.idOccurrence)
-// À renseigner avec getItemById('occurrences', idOccurrence), comme dans la page des mesures
 const idEvent = ref(0)
 const idDataset = ref(0)
 
+// Noms des endpoints : à ajuster d'après Swagger si besoin
+const API = {
+    molecularProtocols: 'molecular-protocols',
+    protocols: 'protocols'
+}
+
 /* ------------------------------------------------------------------ */
-/* Tableau (données de test, à remplacer par getItems)                 */
+/* Occurrence courante (uniquement pour les liens des onglets)         */
 /* ------------------------------------------------------------------ */
 
-const lignes = ref([
-    {
-        id: 1,
-        protocole: "Extraction et amplification COI",
-        essai: "PCR",
-        remarques: "30 cycles"
-    },
-    {
-        id: 2,
-        protocole: "Métabarcoding 16S",
-        essai: "Séquençage",
-        remarques: "Illumina MiSeq"
-    },
-    {
-        id: 3,
-        protocole: "Détection eDNA",
-        essai: "qPCR",
-        remarques: "—"
-    }
-])
+async function chargerOccurrence() {
+    const occ = await getItemById('occurrences', idOccurrence)
+    idEvent.value = occ?.event?.eventID ?? occ?.eventID ?? 0
+    idDataset.value = occ?.event?.dataset?.datasetID ?? occ?.event?.datasetID ?? 0
+}
+
+// SearchSelect peut renvoyer l'objet complet ou seulement l'id : on gère les deux
+function idDe(valeur, cle) {
+    if (valeur === null || valeur === undefined || valeur === '') return null
+    return typeof valeur === 'object' ? valeur[cle] : valeur
+}
+
+/* ------------------------------------------------------------------ */
+/* Liste des protocoles (recherche uniquement)                         */
+/* ------------------------------------------------------------------ */
+
+const protocoleItems = ref([])
+
+async function chargerProtocoles() {
+    const data = await getItems(API.protocols)
+    protocoleItems.value = (data.items ?? data ?? []).map(p => ({
+        ...p,
+        protocolName: p.protocolName ?? `Protocole #${p.protocolID}`
+    }))
+}
+
+/* ------------------------------------------------------------------ */
+/* Tableau                                                             */
+/* ------------------------------------------------------------------ */
+
+const lignes = ref([])
 const loading = ref(false)
 const page = ref(1)
 const perPage = ref(5)
+
 const total = computed(() => lignes.value.length)
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / perPage.value)))
+const lignesAffichees = computed(() => {
+    const debut = (page.value - 1) * perPage.value
+    return lignes.value.slice(debut, debut + perPage.value)
+})
+
+watch(perPage, () => { page.value = 1 })
+
+// Nom du protocole d'une ligne : via la liste chargée, sinon via l'objet imbriqué
+function nomProtocole(l) {
+    const id = l.protocol?.protocolID ?? l.protocolID
+    return protocoleItems.value.find(p => p.protocolID === id)?.protocolName
+        ?? l.protocol?.protocolName
+        ?? ''
+}
+
+async function chargerLignes() {
+    loading.value = true
+    try {
+        const data = await getItems(API.molecularProtocols)
+        lignes.value = data.items ?? data ?? []
+        if (page.value > totalPages.value) page.value = totalPages.value
+    }
+    catch (err) {
+        error.value = 'Erreur lors du chargement des protocoles moléculaires : ' + err.message
+    }
+    finally {
+        loading.value = false
+    }
+}
 
 /* ------------------------------------------------------------------ */
 /* Formulaire d'ajout                                                  */
 /* ------------------------------------------------------------------ */
-
-const protocoleItems = ref([{protocolID: 1, protocolName: "Extraction et amplification COI"}, {protocolID: 2, protocolName: "Métabarcoding 16S"}, {protocolID: 3, protocolName: "Détection eDNA"}])
 
 const showForm = ref(false)
 const formRef = ref(null)
@@ -54,7 +99,7 @@ const saving = ref(false)
 const success = ref('')
 const error = ref('')
 const submitted = ref(false)
-const comboKey = ref(0)          // change pour vider les listes de recherche
+const comboKey = ref(0)          // change pour vider la liste de recherche
 
 const protocoleChoisi = ref(null)
 const assayType = ref('')
@@ -81,7 +126,7 @@ function fermerFormulaire() {
     resetForm()
 }
 
-function enregistrer() {
+async function enregistrer() {
     success.value = ''
     error.value = ''
     submitted.value = true
@@ -89,15 +134,42 @@ function enregistrer() {
 
     if (!formRef.value.checkValidity()) return
 
-    if (!protocoleChoisi.value) {
-        error.value = "Choisissez « Protocole » dans la liste."
+    const idProtocole = idDe(protocoleChoisi.value, 'protocolID')
+    if (!idProtocole) {
+        error.value = "Choisissez un « Protocole » dans la liste."
         return
     }
 
-    // TODO : insertItem('molecular-protocols', { ... }) puis recharger la liste
-    success.value = 'Ligne enregistrée.'
-    resetForm()
+    saving.value = true
+    try {
+        await insertItem(API.molecularProtocols, {
+            assayType: assayType.value,
+            molecularProtocolRemarks: remarques.value,
+            protocol: { protocolID: idProtocole }
+        })
+        success.value = 'Ligne enregistrée.'
+        resetForm()
+        await chargerLignes()
+    }
+    catch (err) {
+        error.value = 'Erreur lors de l\'enregistrement : ' + err.message
+    }
+    finally {
+        saving.value = false
+    }
 }
+
+onMounted(async () => {
+    // Les onglets ont besoin de l'événement / du dataset, mais cela ne doit pas bloquer la page
+    chargerOccurrence().catch(() => {})
+    try {
+        await chargerProtocoles()
+        await chargerLignes()          // après la liste des protocoles, pour résoudre les noms
+    }
+    catch (err) {
+        error.value = 'Erreur lors du chargement : ' + err.message
+    }
+})
 </script>
 
 <template>
@@ -118,7 +190,9 @@ function enregistrer() {
       <li class="nav-item">
         <router-link class="nav-link" :to="`/saisie/saisie-contexte/${idDataset}`">1 Contexte</router-link>
       </li>
-      <li class="nav-item"><router-link class="nav-link" :to="`/saisie/saisie-observations/${idEvent}`">2 Observations</router-link></li>
+      <li class="nav-item">
+        <router-link class="nav-link" :to="`/saisie/saisie-observations/${idEvent}`">2 Observations</router-link>
+      </li>
       <li class="nav-item">
         <router-link class="nav-link" :to="`/saisie/saisie-identification/${idOccurrence}`">3 Identification</router-link>
       </li>
@@ -157,10 +231,10 @@ function enregistrer() {
                 </tr>
 
                 <template v-else>
-                  <tr v-for="l in lignes" :key="l.id">
-                    <td>{{ l.protocole }}</td>
-                    <td>{{ l.essai }}</td>
-                    <td>{{ l.remarques }}</td>
+                  <tr v-for="l in lignesAffichees" :key="l.molecularProtocolID">
+                    <td>{{ nomProtocole(l) }}</td>
+                    <td>{{ l.assayType }}</td>
+                    <td>{{ l.molecularProtocolRemarks }}</td>
                   </tr>
                 </template>
               </tbody>
@@ -191,6 +265,7 @@ function enregistrer() {
           </div>
 
           <div v-if="success" class="alert alert-success mb-0" role="status">{{ success }}</div>
+          <div v-if="error && !showForm" class="alert alert-danger mb-0" role="alert">{{ error }}</div>
 
           <div v-if="!showForm" class="d-flex flex-wrap gap-2">
             <button type="button" class="btn btn-outline-secondary" @click="ouvrirFormulaire">
@@ -213,6 +288,7 @@ function enregistrer() {
         >
 
           <div class="row g-3">
+            <!-- Protocole (recherche uniquement) -->
             <div class="col-md">
               <label class="form-label" for="f-protocole">
                 Protocole<span class="text-danger"> *</span>
@@ -227,9 +303,10 @@ function enregistrer() {
                 :invalid="submitted"
               />
             </div>
+
             <div class="col-md">
               <label class="form-label" for="f-assayType">Type d'essai</label>
-              <input id="f-assayType" class="form-control" type="text" v-model="assayType" placeholder="ex. PCR" />
+              <input id="f-assayType" class="form-control" type="text" maxlength="250" v-model="assayType" placeholder="ex. PCR" />
             </div>
           </div>
 

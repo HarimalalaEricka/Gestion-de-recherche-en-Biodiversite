@@ -1,64 +1,212 @@
 <script setup>
 import { usePage } from '../../composables/usePage'
-import { ref, computed } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
+import { insertItem, getItems, getItemById } from '../../services/api'
 import SearchSelect from '../../components/SearchSelect.vue'
 
 usePage()
 const route = useRoute()
 
 const idOccurrence = Number(route.params.idOccurrence)
-// À renseigner avec getItemById('occurrences', idOccurrence), comme dans la page des mesures
 const idEvent = ref(0)
 const idDataset = ref(0)
 
+// Noms des endpoints : à ajuster d'après Swagger si besoin
+const API = {
+    analyses: 'nucleotide-analysiss',
+    sequences: 'nucleotide-sequences',
+    protocoles: 'molecular-protocols',
+    liaisonsMateriel: 'occurrence-material-entitys',
+    identifications: 'identifications'
+}
+
 /* ------------------------------------------------------------------ */
-/* Tableau (données de test, à remplacer par getItems)                 */
+/* Occurrence courante (pour retrouver l'événement et le dataset)      */
 /* ------------------------------------------------------------------ */
 
-const lignes = ref([
-    {
-        id: 1,
-        sequence: "ATGCGTAC…",
-        protocole: "COI barcoding",
-        entite: "TPF-ADN-009",
-        lectures: 1520,
-        total: 48200,
-        identification: "Buteo brachypterus"
-    },
-    {
-        id: 2,
-        sequence: "GGCTAAC…",
-        protocole: "16S métabarcoding",
-        entite: "UA-1187",
-        lectures: 830,
-        total: 51030,
-        identification: "—"
-    },
-    {
-        id: 3,
-        sequence: "TTAGCCA…",
-        protocole: "COI barcoding",
-        entite: "TPF-0042",
-        lectures: 2210,
-        total: 47640,
-        identification: "Brookesia micra"
-    }
-])
+async function chargerOccurrence() {
+    const occ = await getItemById('occurrences', idOccurrence)
+    idEvent.value = occ?.event?.eventID ?? occ?.eventID ?? 0
+    idDataset.value = occ?.event?.dataset?.datasetID ?? occ?.event?.datasetID ?? 0
+}
+
+/* ------------------------------------------------------------------ */
+/* Libellés                                                            */
+/* ------------------------------------------------------------------ */
+
+function libelleSequence(s) {
+    if (!s) return ''
+    const seq = s.sequence ?? s.sequence_ ?? ''
+    return seq ? (seq.length > 24 ? seq.slice(0, 24) + '…' : seq) : `Séquence #${s.nucleotideSequenceID}`
+}
+
+function libelleProtocole(p) {
+    if (!p) return ''
+    const texte = [p.protocol?.protocolName, p.assayType].filter(Boolean).join(' — ')
+    return texte || `Protocole #${p.molecularProtocolID}`
+}
+
+function libelleEntite(m) {
+    if (!m) return ''
+    const code = [m.institutionCode, m.collectionCode, m.catalogNumber].filter(Boolean).join(' ')
+    return code || `Matériel #${m.materialEntityID}`
+}
+
+function libelleIdentification(i) {
+    if (!i) return ''
+    return i.taxon?.scientificName ?? `Identification #${i.identificationID}`
+}
+
+// Libellé d'un objet imbriqué d'une ligne : d'abord via la liste chargée, sinon via l'objet lui-même
+function etiquette(items, cle, obj, fabrique) {
+    if (!obj) return ''
+    return items.find(i => i[cle] === obj[cle])?.label || fabrique(obj)
+}
+
+// SearchSelect peut renvoyer l'objet complet ou seulement l'id : on gère les deux
+function idDe(valeur, cle) {
+    if (valeur === null || valeur === undefined || valeur === '') return null
+    return typeof valeur === 'object' ? valeur[cle] : valeur
+}
+
+// Retrouve l'ID d'occurrence d'une ligne, quelle que soit la forme de la réponse
+function occurrenceDe(l) {
+    return l.occurrence?.occurrenceID ?? l.occurrenceID ?? l.id?.occurrenceID
+}
+
+/* ------------------------------------------------------------------ */
+/* Listes de référence                                                 */
+/* ------------------------------------------------------------------ */
+
+const sequenceItems = ref([])
+const protocoleItems = ref([])
+const entiteItems = ref([])
+const identificationItems = ref([])
+
+async function chargerSequences() {
+    const data = await getItems(API.sequences)
+    sequenceItems.value = (data.items ?? data ?? []).map(s => ({
+        nucleotideSequenceID: s.nucleotideSequenceID,
+        sequence: s.sequence ?? s.sequence_ ?? '',
+        label: `#${s.nucleotideSequenceID} ${libelleSequence(s)}`
+    }))
+}
+
+async function chargerProtocoles() {
+    const data = await getItems(API.protocoles)
+    protocoleItems.value = (data.items ?? data ?? []).map(p => ({
+        molecularProtocolID: p.molecularProtocolID,
+        label: libelleProtocole(p)
+    }))
+}
+
+async function chargerEntites() {
+    // Matériel lié à l'occurrence courante
+    const data = await getItems(API.liaisonsMateriel, { occurrenceID: idOccurrence })
+    entiteItems.value = (data.items ?? data ?? [])
+        .filter(l => occurrenceDe(l) === idOccurrence)
+        .map(l => l.materialEntity)
+        .filter(Boolean)
+        .map(m => ({
+            materialEntityID: m.materialEntityID,
+            label: libelleEntite(m)
+        }))
+}
+
+async function chargerIdentifications() {
+    // Identifications de l'occurrence courante
+    const data = await getItems(API.identifications, { occurrenceID: idOccurrence })
+    identificationItems.value = (data.items ?? data ?? [])
+        .filter(i => occurrenceDe(i) === idOccurrence)
+        .map(i => ({
+            identificationID: i.identificationID,
+            label: libelleIdentification(i)
+        }))
+}
+
+/* ------------------------------------------------------------------ */
+/* Tableau                                                             */
+/* ------------------------------------------------------------------ */
+
+const lignes = ref([])
 const loading = ref(false)
 const page = ref(1)
 const perPage = ref(5)
+
 const total = computed(() => lignes.value.length)
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / perPage.value)))
+const lignesAffichees = computed(() => {
+    const debut = (page.value - 1) * perPage.value
+    return lignes.value.slice(debut, debut + perPage.value)
+})
+
+watch(perPage, () => { page.value = 1 })
+
+async function chargerLignes() {
+    loading.value = true
+    try {
+        const data = await getItems(API.analyses, { eventID: idEvent.value })
+        const analyses = data.items ?? data ?? []
+
+        // sécurité : si le backend ignore le paramètre, on filtre ici
+        lignes.value = analyses.filter(a => (a.event?.eventID ?? a.eventID) === idEvent.value)
+        if (page.value > totalPages.value) page.value = totalPages.value
+    }
+    catch (err) {
+        error.value = 'Erreur lors du chargement des analyses : ' + err.message
+    }
+    finally {
+        loading.value = false
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Création à la volée d'une séquence                                  */
+/* ------------------------------------------------------------------ */
+
+const nouvelleSequenceOuverte = ref(false)
+const nouvelleSequence = ref('')
+const creationSequence = ref(false)
+
+async function creerSequence() {
+    // Nettoyage : suppression des espaces / retours à la ligne, majuscules
+    const seq = nouvelleSequence.value.replace(/\s+/g, '').toUpperCase()
+    if (!seq) return
+    error.value = ''
+
+    // Codes IUPAC des nucléotides (ACGTU + codes ambigus) et tiret
+    if (!/^[ACGTURYSWKMBDHVN-]+$/.test(seq)) {
+        error.value = "La séquence contient des caractères invalides (codes IUPAC attendus : A, C, G, T, U, N…)."
+        return
+    }
+
+    creationSequence.value = true
+    try {
+        // La séquence est unique en base : on réutilise l'existante si elle y est déjà
+        let item = sequenceItems.value.find(s => s.sequence.toUpperCase() === seq)
+        if (!item) {
+            const cree = await insertItem(API.sequences, { sequence: seq })
+            await chargerSequences()
+            item = sequenceItems.value.find(s => s.nucleotideSequenceID === cree?.nucleotideSequenceID)
+                ?? sequenceItems.value.find(s => s.sequence.toUpperCase() === seq)
+        }
+        sequenceChoisi.value = item ?? null
+        comboKey.value++                       // force SearchSelect à afficher la sélection
+        nouvelleSequence.value = ''
+        nouvelleSequenceOuverte.value = false
+    }
+    catch (err) {
+        error.value = 'Erreur lors de la création de la séquence : ' + err.message
+    }
+    finally {
+        creationSequence.value = false
+    }
+}
 
 /* ------------------------------------------------------------------ */
 /* Formulaire d'ajout                                                  */
 /* ------------------------------------------------------------------ */
-
-const sequenceItems = ref([{nucleotideSequenceID: 1, label: "ATGCGTAC…"}, {nucleotideSequenceID: 2, label: "GGCTAAC…"}, {nucleotideSequenceID: 3, label: "TTAGCCA…"}])
-const protocoleItems = ref([{molecularProtocolID: 1, label: "COI barcoding"}, {molecularProtocolID: 2, label: "16S métabarcoding"}])
-const entiteItems = ref([{materialEntityID: 1, label: "TPF-ADN-009"}, {materialEntityID: 2, label: "UA-1187"}, {materialEntityID: 3, label: "TPF-0042"}])
-const identificationItems = ref([{identificationID: 1, label: "Buteo brachypterus"}, {identificationID: 2, label: "Brookesia micra"}])
 
 const showForm = ref(false)
 const formRef = ref(null)
@@ -66,7 +214,7 @@ const saving = ref(false)
 const success = ref('')
 const error = ref('')
 const submitted = ref(false)
-const comboKey = ref(0)          // change pour vider les listes de recherche
+const comboKey = ref(0)          // change pour vider / rafraîchir les listes de recherche
 
 const sequenceChoisi = ref(null)
 const protocoleChoisi = ref(null)
@@ -88,6 +236,8 @@ function resetForm() {
     identificationChoisi.value = null
     nbLectures.value = ''
     totalLectures.value = ''
+    nouvelleSequence.value = ''
+    nouvelleSequenceOuverte.value = false
     submitted.value = false
     comboKey.value++
     formRef.value?.classList.remove('was-validated')
@@ -99,7 +249,12 @@ function fermerFormulaire() {
     resetForm()
 }
 
-function enregistrer() {
+// '' → null, sinon nombre
+function enNombre(v) {
+    return v === '' || v === null || v === undefined ? null : Number(v)
+}
+
+async function enregistrer() {
     success.value = ''
     error.value = ''
     submitted.value = true
@@ -107,23 +262,78 @@ function enregistrer() {
 
     if (!formRef.value.checkValidity()) return
 
-    if (!sequenceChoisi.value) {
-        error.value = "Choisissez « Séquence » dans la liste."
+    const idSequence = idDe(sequenceChoisi.value, 'nucleotideSequenceID')
+    const idProtocole = idDe(protocoleChoisi.value, 'molecularProtocolID')
+    const idEntite = idDe(entiteChoisi.value, 'materialEntityID')
+    const idIdentification = idDe(identificationChoisi.value, 'identificationID')
+
+    if (!idSequence) {
+        error.value = "Choisissez ou créez une « Séquence »."
         return
     }
-    if (!protocoleChoisi.value) {
-        error.value = "Choisissez « Protocole moléculaire » dans la liste."
+    if (!idProtocole) {
+        error.value = "Choisissez un « Protocole moléculaire » dans la liste."
         return
     }
-    if (!entiteChoisi.value) {
-        error.value = "Choisissez « Entité matérielle » dans la liste."
+    if (!idEntite) {
+        error.value = "Choisissez une « Entité matérielle » dans la liste."
+        return
+    }
+    if (!idEvent.value) {
+        error.value = "Événement introuvable pour cette occurrence."
         return
     }
 
-    // TODO : insertItem('nucleotide-analyses', { ... }) puis recharger la liste
-    success.value = 'Ligne enregistrée.'
-    resetForm()
+    const lectures = enNombre(nbLectures.value)
+    const totalLect = enNombre(totalLectures.value)
+    if (lectures !== null && totalLect !== null && lectures > totalLect) {
+        error.value = "Le nombre de lectures ne peut pas dépasser le total des lectures."
+        return
+    }
+
+    saving.value = true
+    try {
+        const corps = {
+            readCount: lectures,
+            totalReadCount: totalLect,
+            nucleotideSequence: { nucleotideSequenceID: idSequence },
+            molecularProtocol: { molecularProtocolID: idProtocole },
+            materialEntity: { materialEntityID: idEntite },
+            event: { eventID: idEvent.value }
+        }
+        // L'identification est optionnelle (colonne nullable)
+        if (idIdentification) {
+            corps.identification = { identificationID: idIdentification }
+        }
+
+        await insertItem(API.analyses, corps)
+        success.value = 'Ligne enregistrée.'
+        resetForm()
+        await chargerLignes()
+    }
+    catch (err) {
+        error.value = 'Erreur lors de l\'enregistrement : ' + err.message
+    }
+    finally {
+        saving.value = false
+    }
 }
+
+onMounted(async () => {
+    try {
+        await chargerOccurrence()      // nécessaire pour connaître l'événement
+        await Promise.all([
+            chargerSequences(),
+            chargerProtocoles(),
+            chargerEntites(),
+            chargerIdentifications()
+        ])
+        await chargerLignes()          // après les listes, pour résoudre les libellés
+    }
+    catch (err) {
+        error.value = 'Erreur lors du chargement : ' + err.message
+    }
+})
 </script>
 
 <template>
@@ -144,7 +354,9 @@ function enregistrer() {
       <li class="nav-item">
         <router-link class="nav-link" :to="`/saisie/saisie-contexte/${idDataset}`">1 Contexte</router-link>
       </li>
-      <li class="nav-item"><router-link class="nav-link" :to="`/saisie/saisie-observations/${idEvent}`">2 Observations</router-link></li>
+      <li class="nav-item">
+        <router-link class="nav-link" :to="`/saisie/saisie-observations/${idEvent}`">2 Observations</router-link>
+      </li>
       <li class="nav-item">
         <router-link class="nav-link" :to="`/saisie/saisie-identification/${idOccurrence}`">3 Identification</router-link>
       </li>
@@ -186,13 +398,13 @@ function enregistrer() {
                 </tr>
 
                 <template v-else>
-                  <tr v-for="l in lignes" :key="l.id">
-                    <td>{{ l.sequence }}</td>
-                    <td>{{ l.protocole }}</td>
-                    <td>{{ l.entite }}</td>
-                    <td>{{ l.lectures }}</td>
-                    <td>{{ l.total }}</td>
-                    <td>{{ l.identification }}</td>
+                  <tr v-for="l in lignesAffichees" :key="l.nucleotideAnalysisID">
+                    <td class="font-monospace">{{ etiquette(sequenceItems, 'nucleotideSequenceID', l.nucleotideSequence, libelleSequence) }}</td>
+                    <td>{{ etiquette(protocoleItems, 'molecularProtocolID', l.molecularProtocol, libelleProtocole) }}</td>
+                    <td>{{ etiquette(entiteItems, 'materialEntityID', l.materialEntity, libelleEntite) }}</td>
+                    <td>{{ l.readCount }}</td>
+                    <td>{{ l.totalReadCount }}</td>
+                    <td>{{ l.identification ? etiquette(identificationItems, 'identificationID', l.identification, libelleIdentification) : '—' }}</td>
                   </tr>
                 </template>
               </tbody>
@@ -223,6 +435,7 @@ function enregistrer() {
           </div>
 
           <div v-if="success" class="alert alert-success mb-0" role="status">{{ success }}</div>
+          <div v-if="error && !showForm" class="alert alert-danger mb-0" role="alert">{{ error }}</div>
 
           <div v-if="!showForm" class="d-flex flex-wrap gap-2">
             <button type="button" class="btn btn-outline-secondary" @click="ouvrirFormulaire">
@@ -245,6 +458,7 @@ function enregistrer() {
         >
 
           <div class="row g-3">
+            <!-- Séquence -->
             <div class="col-md">
               <label class="form-label" for="f-sequence">
                 Séquence<span class="text-danger"> *</span>
@@ -258,7 +472,36 @@ function enregistrer() {
                 input-id="f-sequence"
                 :invalid="submitted"
               />
+
+              <button
+                v-if="!nouvelleSequenceOuverte"
+                type="button"
+                class="btn btn-link btn-sm px-0"
+                @click="nouvelleSequenceOuverte = true"
+              >
+                + Nouvelle séquence
+              </button>
+
+              <div v-else class="mt-2 d-grid gap-2">
+                <textarea
+                  class="form-control form-control-sm font-monospace"
+                  rows="3"
+                  placeholder="Collez la séquence (ex. ATGCGTAC…)"
+                  aria-label="Nouvelle séquence"
+                  v-model="nouvelleSequence"
+                ></textarea>
+                <div class="d-flex gap-2">
+                  <button type="button" class="btn btn-sm btn-outline-primary" :disabled="creationSequence || !nouvelleSequence.trim()" @click="creerSequence">
+                    {{ creationSequence ? '...' : 'Créer' }}
+                  </button>
+                  <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="creationSequence" @click="nouvelleSequenceOuverte = false">
+                    Annuler
+                  </button>
+                </div>
+              </div>
             </div>
+
+            <!-- Protocole moléculaire -->
             <div class="col-md">
               <label class="form-label" for="f-protocole">
                 Protocole moléculaire<span class="text-danger"> *</span>
@@ -272,10 +515,17 @@ function enregistrer() {
                 input-id="f-protocole"
                 :invalid="submitted"
               />
+              <router-link
+                class="btn btn-link btn-sm px-0"
+                :to="`/complements/molecular-protocol/${idOccurrence}`"
+              >
+                Gérer les protocoles moléculaires
+              </router-link>
             </div>
           </div>
 
           <div class="row g-3">
+            <!-- Entité matérielle -->
             <div class="col-md">
               <label class="form-label" for="f-entite">
                 Entité matérielle<span class="text-danger"> *</span>
@@ -289,7 +539,10 @@ function enregistrer() {
                 input-id="f-entite"
                 :invalid="submitted"
               />
+              <small class="text-body-secondary">Matériel lié à cette occurrence.</small>
             </div>
+
+            <!-- Identification -->
             <div class="col-md">
               <label class="form-label" for="f-identification">Identification (optionnel)</label>
               <SearchSelect
@@ -299,7 +552,6 @@ function enregistrer() {
                 label-key="label"
                 id-key="identificationID"
                 input-id="f-identification"
-                :invalid="submitted"
               />
             </div>
           </div>
@@ -307,11 +559,11 @@ function enregistrer() {
           <div class="row g-3">
             <div class="col-md">
               <label class="form-label" for="f-nbLectures">Nombre de lectures</label>
-              <input id="f-nbLectures" class="form-control" type="number" step="any" v-model="nbLectures" placeholder="ex. 1520" />
+              <input id="f-nbLectures" class="form-control" type="number" min="0" step="1" v-model="nbLectures" placeholder="ex. 1520" />
             </div>
             <div class="col-md">
               <label class="form-label" for="f-totalLectures">Total des lectures</label>
-              <input id="f-totalLectures" class="form-control" type="number" step="any" v-model="totalLectures" placeholder="ex. 48200" />
+              <input id="f-totalLectures" class="form-control" type="number" min="0" step="1" v-model="totalLectures" placeholder="ex. 48200" />
             </div>
           </div>
 

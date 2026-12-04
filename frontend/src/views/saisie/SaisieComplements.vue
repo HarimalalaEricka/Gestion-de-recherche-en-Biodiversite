@@ -578,7 +578,7 @@ onMounted(() => {
           <router-link :to="`/complements/material-entity/${idOccurrence}`">
             ▸ Matériel / collection
           </router-link>
-          <router-link :to="`/complements/nucleotide-analysis`">
+          <router-link :to="`/complements/nucleotide-analysis/${idOccurrence}`">
             ▸ Analyse ADN
           </router-link>
         </div>

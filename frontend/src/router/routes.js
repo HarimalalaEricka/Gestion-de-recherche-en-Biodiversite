@@ -142,11 +142,11 @@ export default [
     meta: { page: 52, active: 52, layout: 'app', title: "Interaction des organismes" } },
   { path: "/complements/material-entity/:idOccurrence", component: () => import('../views/complements/materialEntity.vue'),
     meta: { page: 52, active: 52, layout: 'app', title: "Entité matérielle" } },
-  { path: "/complements/molecular-protocol", component: () => import('../views/complements/molecularProtocol.vue'),
+  { path: "/complements/molecular-protocol/:idOccurrence", component: () => import('../views/complements/molecularProtocol.vue'),
     meta: { page: 52, active: 52, layout: 'app', title: "Protocole moléculaire" } },
-  { path: "/complements/nucleotide-analysis", component: () => import('../views/complements/nucleotideAnalysis.vue'),
+  { path: "/complements/nucleotide-analysis/:idOccurrence", component: () => import('../views/complements/nucleotideAnalysis.vue'),
     meta: { page: 52, active: 52, layout: 'app', title: "Analyse nucléotidique" } },
-  { path: "/complements/nucleotide-sequences", component: () => import('../views/complements/nucleotideSequence.vue'),
+  { path: "/complements/nucleotide-sequences/:idOccurrence", component: () => import('../views/complements/nucleotideSequence.vue'),
     meta: { page: 52, active: 52, layout: 'app', title: "Séquences nucléotidiques" } },
 
 
