@@ -146,8 +146,8 @@ export default [
     meta: { page: 52, active: 52, layout: 'app', title: "Protocole moléculaire" } },
   { path: "/complements/nucleotide-analysis/:idOccurrence", component: () => import('../views/complements/nucleotideAnalysis.vue'),
     meta: { page: 52, active: 52, layout: 'app', title: "Analyse nucléotidique" } },
-  { path: "/complements/nucleotide-sequences/:idOccurrence", component: () => import('../views/complements/nucleotideSequence.vue'),
-    meta: { page: 52, active: 52, layout: 'app', title: "Séquences nucléotidiques" } },
+  { path: "/complements/biblio-ressources/:idOccurrence", component: () => import('../views/complements/biblioRessources.vue'),
+    meta: { page: 52, active: 52, layout: 'app', title: "Bibliographie et ressources" } },
 
 
   // ---------- Adresses inconnues (publique, doit rester en dernier) ----------

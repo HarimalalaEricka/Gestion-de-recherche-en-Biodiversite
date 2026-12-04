@@ -581,6 +581,9 @@ onMounted(() => {
           <router-link :to="`/complements/nucleotide-analysis/${idOccurrence}`">
             ▸ Analyse ADN
           </router-link>
+          <router-link :to="`/complements/biblio-ressources/${idOccurrence}`">
+            ▸ Bibliographie et ressources
+          </router-link>
         </div>
       </div>
 
