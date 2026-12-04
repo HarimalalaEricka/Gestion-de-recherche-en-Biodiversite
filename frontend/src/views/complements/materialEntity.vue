@@ -1,7 +1,8 @@
 <script setup>
 import { usePage } from '../../composables/usePage'
-import { ref, computed } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
+import { insertItem, getItems } from '../../services/api'
 import SearchSelect from '../../components/SearchSelect.vue'
 
 usePage()
@@ -13,50 +14,141 @@ const idEvent = ref(0)
 const idDataset = ref(0)
 
 /* ------------------------------------------------------------------ */
-/* Tableau (données de test, à remplacer par getItems)                 */
+/* Tableau                                                             */
 /* ------------------------------------------------------------------ */
 
-const lignes = ref([
-    {
-        id: 1,
-        institution: "TPF",
-        collection: "Oiseaux",
-        catalogue: "TPF-0042",
-        categorie: "Spécimen",
-        type: "Plume",
-        disposition: "En collection"
-    },
-    {
-        id: 2,
-        institution: "UA",
-        collection: "Mammifères",
-        catalogue: "UA-1187",
-        categorie: "Échantillon",
-        type: "Tissu",
-        disposition: "Prêté"
-    },
-    {
-        id: 3,
-        institution: "TPF",
-        collection: "ADN",
-        catalogue: "TPF-ADN-009",
-        categorie: "Échantillon",
-        type: "Extrait d'ADN",
-        disposition: "En collection"
-    }
-])
+const lignes = ref([])
 const loading = ref(false)
 const page = ref(1)
 const perPage = ref(5)
+
 const total = computed(() => lignes.value.length)
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / perPage.value)))
+const lignesAffichees = computed(() => {
+    const debut = (page.value - 1) * perPage.value
+    return lignes.value.slice(debut, debut + perPage.value)
+})
+
+watch(perPage, () => { page.value = 1 })
+
+// Retrouve l'ID d'occurrence d'une ligne de liaison, quelle que soit la forme de la réponse
+function occurrenceDeLiaison(l) {
+    return l.occurrence?.occurrenceID ?? l.occurrenceID ?? l.id?.occurrenceID
+}
+
+async function chargerLignes() {
+    loading.value = true
+    try {
+        const data = await getItems('occurrence-material-entitys', { occurrenceID: idOccurrence })
+        const liaisons = data.items ?? data ?? []
+
+        lignes.value = liaisons
+            // sécurité : si le backend ignore le paramètre, on filtre ici
+            .filter(l => occurrenceDeLiaison(l) === idOccurrence)
+            .map(l => l.materialEntity)
+            .filter(Boolean)
+
+        if (page.value > totalPages.value) page.value = totalPages.value
+    }
+    catch (err) {
+        error.value = 'Erreur lors du chargement du matériel : ' + err.message
+    }
+    finally {
+        loading.value = false
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Listes de référence (catégories et types)                           */
+/* ------------------------------------------------------------------ */
+
+const categorieItems = ref([])
+const typeItems = ref([])
+
+async function chargerCategories() {
+    const data = await getItems('material-entity-categorys')
+    categorieItems.value = data.items ?? data ?? []
+}
+
+async function chargerTypes() {
+    const data = await getItems('material-entity-types')
+    typeItems.value = data.items ?? data ?? []
+}
+
+// SearchSelect peut renvoyer l'objet complet ou seulement l'id : on gère les deux
+function idDe(valeur, cle) {
+    if (valeur === null || valeur === undefined || valeur === '') return null
+    return typeof valeur === 'object' ? valeur[cle] : valeur
+}
+
+/* ------------------------------------------------------------------ */
+/* Création à la volée d'une catégorie / d'un type                     */
+/* ------------------------------------------------------------------ */
+
+const nouvelleCategorieOuverte = ref(false)
+const nouvelleCategorie = ref('')
+const creationCategorie = ref(false)
+
+const nouveauTypeOuvert = ref(false)
+const nouveauType = ref('')
+const creationType = ref(false)
+
+async function creerCategorie() {
+    const libelle = nouvelleCategorie.value.trim()
+    if (!libelle) return
+    error.value = ''
+    creationCategorie.value = true
+    try {
+        // Évite un doublon si la catégorie existe déjà (insensible à la casse)
+        let item = categorieItems.value.find(c => c.category.toLowerCase() === libelle.toLowerCase())
+        if (!item) {
+            const cree = await insertItem('material-entity-categorys', { category: libelle })
+            await chargerCategories()
+            item = categorieItems.value.find(c => c.materialEntityCategoryID === cree?.materialEntityCategoryID)
+                ?? categorieItems.value.find(c => c.category === libelle)
+        }
+        categorieChoisi.value = item ?? null
+        comboKey.value++                       // force SearchSelect à afficher la sélection
+        nouvelleCategorie.value = ''
+        nouvelleCategorieOuverte.value = false
+    }
+    catch (err) {
+        error.value = 'Erreur lors de la création de la catégorie : ' + err.message
+    }
+    finally {
+        creationCategorie.value = false
+    }
+}
+
+async function creerType() {
+    const libelle = nouveauType.value.trim()
+    if (!libelle) return
+    error.value = ''
+    creationType.value = true
+    try {
+        let item = typeItems.value.find(t => t.type.toLowerCase() === libelle.toLowerCase())
+        if (!item) {
+            const cree = await insertItem('material-entity-types', { type: libelle })
+            await chargerTypes()
+            item = typeItems.value.find(t => t.materialEntityTypeID === cree?.materialEntityTypeID)
+                ?? typeItems.value.find(t => t.type === libelle)
+        }
+        typeChoisi.value = item ?? null
+        comboKey.value++
+        nouveauType.value = ''
+        nouveauTypeOuvert.value = false
+    }
+    catch (err) {
+        error.value = 'Erreur lors de la création du type : ' + err.message
+    }
+    finally {
+        creationType.value = false
+    }
+}
 
 /* ------------------------------------------------------------------ */
 /* Formulaire d'ajout                                                  */
 /* ------------------------------------------------------------------ */
-
-const categorieItems = ref([{materialEntityCategoryID: 1, category: "Spécimen"}, {materialEntityCategoryID: 2, category: "Échantillon"}, {materialEntityCategoryID: 3, category: "Culture"}])
-const typeItems = ref([{materialEntityTypeID: 1, type: "Plume"}, {materialEntityTypeID: 2, type: "Tissu"}, {materialEntityTypeID: 3, type: "Os"}, {materialEntityTypeID: 4, type: "Extrait d'ADN"}])
 
 const showForm = ref(false)
 const formRef = ref(null)
@@ -64,7 +156,7 @@ const saving = ref(false)
 const success = ref('')
 const error = ref('')
 const submitted = ref(false)
-const comboKey = ref(0)          // change pour vider les listes de recherche
+const comboKey = ref(0)          // change pour vider / rafraîchir les listes de recherche
 
 const categorieChoisi = ref(null)
 const typeChoisi = ref(null)
@@ -90,6 +182,10 @@ function resetForm() {
     preparations.value = ''
     disposition.value = ''
     remarques.value = ''
+    nouvelleCategorie.value = ''
+    nouvelleCategorieOuverte.value = false
+    nouveauType.value = ''
+    nouveauTypeOuvert.value = false
     submitted.value = false
     comboKey.value++
     formRef.value?.classList.remove('was-validated')
@@ -101,7 +197,7 @@ function fermerFormulaire() {
     resetForm()
 }
 
-function enregistrer() {
+async function enregistrer() {
     success.value = ''
     error.value = ''
     submitted.value = true
@@ -109,19 +205,66 @@ function enregistrer() {
 
     if (!formRef.value.checkValidity()) return
 
-    if (!categorieChoisi.value) {
-        error.value = "Choisissez « Catégorie » dans la liste."
+    const idCategorie = idDe(categorieChoisi.value, 'materialEntityCategoryID')
+    const idType = idDe(typeChoisi.value, 'materialEntityTypeID')
+
+    if (!idCategorie) {
+        error.value = "Choisissez ou créez une « Catégorie »."
         return
     }
-    if (!typeChoisi.value) {
-        error.value = "Choisissez « Type » dans la liste."
+    if (!idType) {
+        error.value = "Choisissez ou créez un « Type »."
         return
     }
 
-    // TODO : insertItem('material-entities', { ... }) puis recharger la liste
-    success.value = 'Ligne enregistrée.'
-    resetForm()
+    saving.value = true
+    let materiel = null
+    try {
+        // 1. Création du matériel
+        materiel = await insertItem('material-entitys', {
+            institutionCode: institutionCode.value,
+            collectionCode: collectionCode.value,
+            catalogNumber: catalogNumber.value,
+            preparations: preparations.value,
+            disposition: disposition.value,
+            materialEntityRemarks: remarques.value,
+            materialEntityCategory: { materialEntityCategoryID: idCategorie },
+            materialEntityType: { materialEntityTypeID: idType }
+        })
+
+        if (!materiel?.materialEntityID) {
+            throw new Error("l'API n'a pas renvoyé l'identifiant du matériel créé")
+        }
+
+        // 2. Liaison avec l'occurrence
+        await insertItem('occurrence-material-entitys', {
+            occurrence: { occurrenceID: idOccurrence },
+            materialEntity: { materialEntityID: materiel.materialEntityID }
+        })
+
+        success.value = 'Ligne enregistrée.'
+        resetForm()
+        await chargerLignes()
+    }
+    catch (err) {
+        error.value = materiel?.materialEntityID
+            ? "Le matériel a été créé mais pas lié à l'occurrence : " + err.message
+            : 'Erreur lors de l\'enregistrement : ' + err.message
+    }
+    finally {
+        saving.value = false
+    }
 }
+
+onMounted(async () => {
+    chargerLignes()
+    try {
+        await Promise.all([chargerCategories(), chargerTypes()])
+    }
+    catch (err) {
+        error.value = 'Erreur lors du chargement des listes : ' + err.message
+    }
+})
 </script>
 
 <template>
@@ -142,7 +285,9 @@ function enregistrer() {
       <li class="nav-item">
         <router-link class="nav-link" :to="`/saisie/saisie-contexte/${idDataset}`">1 Contexte</router-link>
       </li>
-      <li class="nav-item"><router-link class="nav-link" :to="`/saisie/saisie-observations/${idEvent}`">2 Observations</router-link></li>
+      <li class="nav-item">
+        <router-link class="nav-link" :to="`/saisie/saisie-observations/${idEvent}`">2 Observations</router-link>
+      </li>
       <li class="nav-item">
         <router-link class="nav-link" :to="`/saisie/saisie-identification/${idOccurrence}`">3 Identification</router-link>
       </li>
@@ -184,12 +329,12 @@ function enregistrer() {
                 </tr>
 
                 <template v-else>
-                  <tr v-for="l in lignes" :key="l.id">
-                    <td>{{ l.institution }}</td>
-                    <td>{{ l.collection }}</td>
-                    <td>{{ l.catalogue }}</td>
-                    <td>{{ l.categorie }}</td>
-                    <td>{{ l.type }}</td>
+                  <tr v-for="l in lignesAffichees" :key="l.materialEntityID">
+                    <td>{{ l.institutionCode }}</td>
+                    <td>{{ l.collectionCode }}</td>
+                    <td>{{ l.catalogNumber }}</td>
+                    <td>{{ l.materialEntityCategory?.category }}</td>
+                    <td>{{ l.materialEntityType?.type }}</td>
                     <td>{{ l.disposition }}</td>
                   </tr>
                 </template>
@@ -221,6 +366,7 @@ function enregistrer() {
           </div>
 
           <div v-if="success" class="alert alert-success mb-0" role="status">{{ success }}</div>
+          <div v-if="error && !showForm" class="alert alert-danger mb-0" role="alert">{{ error }}</div>
 
           <div v-if="!showForm" class="d-flex flex-wrap gap-2">
             <button type="button" class="btn btn-outline-secondary" @click="ouvrirFormulaire">
@@ -243,6 +389,7 @@ function enregistrer() {
         >
 
           <div class="row g-3">
+            <!-- Catégorie -->
             <div class="col-md">
               <label class="form-label" for="f-categorie">
                 Catégorie<span class="text-danger"> *</span>
@@ -256,7 +403,36 @@ function enregistrer() {
                 input-id="f-categorie"
                 :invalid="submitted"
               />
+
+              <button
+                v-if="!nouvelleCategorieOuverte"
+                type="button"
+                class="btn btn-link btn-sm px-0"
+                @click="nouvelleCategorieOuverte = true"
+              >
+                + Nouvelle catégorie
+              </button>
+
+              <div v-else class="input-group input-group-sm mt-2">
+                <input
+                  class="form-control"
+                  type="text"
+                  maxlength="50"
+                  placeholder="Nom de la nouvelle catégorie"
+                  aria-label="Nouvelle catégorie"
+                  v-model="nouvelleCategorie"
+                  @keydown.enter.prevent="creerCategorie"
+                />
+                <button type="button" class="btn btn-outline-primary" :disabled="creationCategorie || !nouvelleCategorie.trim()" @click="creerCategorie">
+                  {{ creationCategorie ? '...' : 'Créer' }}
+                </button>
+                <button type="button" class="btn btn-outline-secondary" :disabled="creationCategorie" @click="nouvelleCategorieOuverte = false">
+                  Annuler
+                </button>
+              </div>
             </div>
+
+            <!-- Type -->
             <div class="col-md">
               <label class="form-label" for="f-type">
                 Type<span class="text-danger"> *</span>
@@ -270,21 +446,48 @@ function enregistrer() {
                 input-id="f-type"
                 :invalid="submitted"
               />
+
+              <button
+                v-if="!nouveauTypeOuvert"
+                type="button"
+                class="btn btn-link btn-sm px-0"
+                @click="nouveauTypeOuvert = true"
+              >
+                + Nouveau type
+              </button>
+
+              <div v-else class="input-group input-group-sm mt-2">
+                <input
+                  class="form-control"
+                  type="text"
+                  maxlength="50"
+                  placeholder="Nom du nouveau type"
+                  aria-label="Nouveau type"
+                  v-model="nouveauType"
+                  @keydown.enter.prevent="creerType"
+                />
+                <button type="button" class="btn btn-outline-primary" :disabled="creationType || !nouveauType.trim()" @click="creerType">
+                  {{ creationType ? '...' : 'Créer' }}
+                </button>
+                <button type="button" class="btn btn-outline-secondary" :disabled="creationType" @click="nouveauTypeOuvert = false">
+                  Annuler
+                </button>
+              </div>
             </div>
           </div>
 
           <div class="row g-3">
             <div class="col-md">
               <label class="form-label" for="f-institutionCode">Code de l'institution</label>
-              <input id="f-institutionCode" class="form-control" type="text" v-model="institutionCode" placeholder="ex. TPF" />
+              <input id="f-institutionCode" class="form-control" type="text" maxlength="250" v-model="institutionCode" placeholder="ex. TPF" />
             </div>
             <div class="col-md">
               <label class="form-label" for="f-collectionCode">Code de la collection</label>
-              <input id="f-collectionCode" class="form-control" type="text" v-model="collectionCode" />
+              <input id="f-collectionCode" class="form-control" type="text" maxlength="250" v-model="collectionCode" />
             </div>
             <div class="col-md">
               <label class="form-label" for="f-catalogNumber">Numéro de catalogue</label>
-              <input id="f-catalogNumber" class="form-control" type="text" v-model="catalogNumber" />
+              <input id="f-catalogNumber" class="form-control" type="text" maxlength="250" v-model="catalogNumber" />
             </div>
           </div>
 
@@ -295,7 +498,7 @@ function enregistrer() {
             </div>
             <div class="col-md">
               <label class="form-label" for="f-disposition">Disposition</label>
-              <input id="f-disposition" class="form-control" type="text" v-model="disposition" placeholder="ex. En collection" />
+              <input id="f-disposition" class="form-control" type="text" maxlength="250" v-model="disposition" placeholder="ex. En collection" />
             </div>
           </div>
 

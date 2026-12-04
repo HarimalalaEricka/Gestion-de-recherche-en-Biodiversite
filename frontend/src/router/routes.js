@@ -140,7 +140,7 @@ export default [
     meta: { page: 52, active: 52, layout: 'app', title: "Contexte géologique" } },
   { path: "/complements/organism-interaction", component: () => import('../views/complements/organismInteraction.vue'),
     meta: { page: 52, active: 52, layout: 'app', title: "Interaction des organismes" } },
-  { path: "/complements/material-entity", component: () => import('../views/complements/materialEntity.vue'),
+  { path: "/complements/material-entity/:idOccurrence", component: () => import('../views/complements/materialEntity.vue'),
     meta: { page: 52, active: 52, layout: 'app', title: "Entité matérielle" } },
   { path: "/complements/molecular-protocol", component: () => import('../views/complements/molecularProtocol.vue'),
     meta: { page: 52, active: 52, layout: 'app', title: "Protocole moléculaire" } },
