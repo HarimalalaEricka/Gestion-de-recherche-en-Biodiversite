@@ -572,7 +572,7 @@ onMounted(() => {
           <router-link :to="`/complements/geological-context/${idOccurrence}`">
             ▸ Contexte géologique (fossiles)
           </router-link>
-          <router-link :to="`/complements/organism-interaction`">
+          <router-link :to="`/complements/organism-interaction/${idOccurrence}`">
             ▸ Interactions entre organismes
           </router-link>
           <router-link :to="`/complements/material-entity/${idOccurrence}`">

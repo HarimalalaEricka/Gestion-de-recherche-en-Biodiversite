@@ -138,7 +138,7 @@ export default [
   // ------------- Complements -------------
   { path: "/complements/geological-context/:idOccurrence", component: () => import('../views/complements/geologicalContexte.vue'),
     meta: { page: 52, active: 52, layout: 'app', title: "Contexte géologique" } },
-  { path: "/complements/organism-interaction", component: () => import('../views/complements/organismInteraction.vue'),
+  { path: "/complements/organism-interaction/:idOccurrence", component: () => import('../views/complements/organismInteraction.vue'),
     meta: { page: 52, active: 52, layout: 'app', title: "Interaction des organismes" } },
   { path: "/complements/material-entity/:idOccurrence", component: () => import('../views/complements/materialEntity.vue'),
     meta: { page: 52, active: 52, layout: 'app', title: "Entité matérielle" } },
