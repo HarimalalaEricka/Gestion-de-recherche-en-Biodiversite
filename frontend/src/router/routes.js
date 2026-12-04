@@ -127,12 +127,28 @@ export default [
     meta: { page: 47, active: 46, layout: 'app', title: "Créer un tableau" } },
   { path: "/tableaux/saisie-dans-un-tableau", component: () => import('../views/tableaux/SaisieDansUnTableau.vue'),
     meta: { page: 48, active: 46, layout: 'app', title: "Saisie dans un tableau" } },
-  { path: "/tableaux/lignes-du-tableau", component: () => import('../views/tableaux/LignesDuTableau.vue'),
+  { path: "/table]aux/lignes-du-tableau", component: () => import('../views/tableaux/LignesDuTableau.vue'),
     meta: { page: 49, active: 46, layout: 'app', title: "Lignes du tableau" } },
   { path: "/tableaux/import-dans-un-tableau", component: () => import('../views/tableaux/ImportDansUnTableau.vue'),
     meta: { page: 50, active: 46, layout: 'app', title: "Import dans un tableau" } },
   { path: "/tableaux/catalogue-des-attributs", component: () => import('../views/tableaux/CatalogueDesAttributs.vue'),
     meta: { page: 51, active: 51, layout: 'app', title: "Catalogue des attributs" } },
+
+
+  // ------------- Complements -------------
+  { path: "/complements/geological-context/:idOccurrence", component: () => import('../views/complements/geologicalContexte.vue'),
+    meta: { page: 52, active: 52, layout: 'app', title: "Contexte géologique" } },
+  { path: "/complements/organism-interaction", component: () => import('../views/complements/organismInteraction.vue'),
+    meta: { page: 52, active: 52, layout: 'app', title: "Interaction des organismes" } },
+  { path: "/complements/material-entity", component: () => import('../views/complements/materialEntity.vue'),
+    meta: { page: 52, active: 52, layout: 'app', title: "Entité matérielle" } },
+  { path: "/complements/molecular-protocol", component: () => import('../views/complements/molecularProtocol.vue'),
+    meta: { page: 52, active: 52, layout: 'app', title: "Protocole moléculaire" } },
+  { path: "/complements/nucleotide-analysis", component: () => import('../views/complements/nucleotideAnalysis.vue'),
+    meta: { page: 52, active: 52, layout: 'app', title: "Analyse nucléotidique" } },
+  { path: "/complements/nucleotide-sequences", component: () => import('../views/complements/nucleotideSequence.vue'),
+    meta: { page: 52, active: 52, layout: 'app', title: "Séquences nucléotidiques" } },
+
 
   // ---------- Adresses inconnues (publique, doit rester en dernier) ----------
   { path: "/:pathMatch(.*)*", component: () => import('../views/erreurs/PageIntrouvable.vue'),

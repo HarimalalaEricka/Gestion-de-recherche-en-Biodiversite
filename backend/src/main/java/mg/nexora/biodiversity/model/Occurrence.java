@@ -21,10 +21,6 @@ public class Occurrence {
     private Integer individualCount;
 
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "geological_contextid")
-    private GeologicalContext geologicalContext;
-
-    @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "organismid", nullable = false)
     private Organism organism;
 
@@ -49,10 +45,6 @@ public class Occurrence {
     public Integer getIndividualCount() { return individualCount; }
 
     public void setIndividualCount(Integer individualCount) { this.individualCount = individualCount; }
-
-    public GeologicalContext getGeologicalContext() { return geologicalContext; }
-
-    public void setGeologicalContext(GeologicalContext geologicalContext) { this.geologicalContext = geologicalContext; }
 
     public Organism getOrganism() { return organism; }
 

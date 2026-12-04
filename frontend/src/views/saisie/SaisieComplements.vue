@@ -569,12 +569,18 @@ onMounted(() => {
       <div class="card">
         <div class="card-header fw-semibold">Options avancées</div>
         <div class="card-body d-grid gap-3">
-          <ul class="list-unstyled mb-0 d-grid gap-1">
-            <li>▸ Contexte géologique (fossiles)</li>
-            <li>▸ Interactions entre organismes</li>
-            <li>▸ Matériel / collection</li>
-            <li>▸ Analyse ADN</li>
-          </ul>
+          <router-link :to="`/complements/geological-context/${idOccurrence}`">
+            ▸ Contexte géologique (fossiles)
+          </router-link>
+          <router-link :to="`/complements/organism-interaction`">
+            ▸ Interactions entre organismes
+          </router-link>
+          <router-link :to="`/complements/material-entity`">
+            ▸ Matériel / collection
+          </router-link>
+          <router-link :to="`/complements/nucleotide-analysis`">
+            ▸ Analyse ADN
+          </router-link>
         </div>
       </div>
 

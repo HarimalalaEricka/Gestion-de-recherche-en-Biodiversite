@@ -48,6 +48,10 @@ public class GeologicalContext {
 
     private String latestAgeOrHighestStage;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "occurrenceid", nullable = false)
+    private Occurrence occurrence;
+
     public Integer getGeologicalContextID() { return geologicalContextID; }
 
     public void setGeologicalContextID(Integer geologicalContextID) { this.geologicalContextID = geologicalContextID; }
@@ -83,5 +87,9 @@ public class GeologicalContext {
     public String getLatestAgeOrHighestStage() { return latestAgeOrHighestStage; }
 
     public void setLatestAgeOrHighestStage(String latestAgeOrHighestStage) { this.latestAgeOrHighestStage = latestAgeOrHighestStage; }
+
+    public Occurrence getOccurrence() { return occurrence; }
+
+    public void setOccurrence(Occurrence occurrence) { this.occurrence = occurrence; }
 
 }

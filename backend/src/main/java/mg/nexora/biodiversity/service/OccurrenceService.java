@@ -58,7 +58,7 @@ public class OccurrenceService extends SecuredService<Occurrence> {
         return repository.findById(id)
                 .map(existing -> {
                     if (entity.getIndividualCount() != null) existing.setIndividualCount(entity.getIndividualCount());
-                    if (entity.getGeologicalContext() != null) existing.setGeologicalContext(entity.getGeologicalContext());
+                    // if (entity.getGeologicalContext() != null) existing.setGeologicalContext(entity.getGeologicalContext());
                     if (entity.getOrganism() != null) existing.setOrganism(entity.getOrganism());
                     if (entity.getOccurrenceStatus() != null) existing.setOccurrenceStatus(entity.getOccurrenceStatus());
                     if (entity.getBasisOfRecord() != null) existing.setBasisOfRecord(entity.getBasisOfRecord());
