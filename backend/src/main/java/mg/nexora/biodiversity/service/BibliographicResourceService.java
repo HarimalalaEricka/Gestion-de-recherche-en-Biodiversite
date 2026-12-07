@@ -1,12 +1,16 @@
 package mg.nexora.biodiversity.service;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import mg.nexora.biodiversity.model.BibliographicResource;
 import mg.nexora.biodiversity.repository.BibliographicResourceRepository;
-
+import mg.nexora.biodiversity.util.FilterSpec;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import jakarta.persistence.EntityNotFoundException;
 @Service
 @Transactional
 public class BibliographicResourceService {
@@ -17,8 +21,8 @@ public class BibliographicResourceService {
     }
 
     @Transactional(readOnly = true)
-    public List<BibliographicResource> findAll() {
-        return repository.findAll();
+    public Page<BibliographicResource> findAll(Map<String, String> params, Pageable pageable) {
+        return repository.findAll(FilterSpec.<BibliographicResource>from(params), pageable);
     }
 
     @Transactional(readOnly = true)

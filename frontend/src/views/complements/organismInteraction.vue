@@ -12,6 +12,9 @@ const idOccurrence = Number(route.params.idOccurrence)
 const idEvent = ref(0)
 const idDataset = ref(0)
 
+const success = ref('')
+const error = ref('')
+
 /* ------------------------------------------------------------------ */
 /* Occurrence courante (événement, dataset et organisme)               */
 /* ------------------------------------------------------------------ */
@@ -33,41 +36,72 @@ function libelleOccurrence(o) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Tableau                                                             */
+/* Tableau (pagination côté backend)                                   */
 /* ------------------------------------------------------------------ */
 
 const lignes = ref([])
+const total = ref(0)
 const loading = ref(false)
 const page = ref(1)
-const perPage = ref(5)
+const perPage = ref(10)
 
-const total = computed(() => lignes.value.length)
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / perPage.value)))
-const lignesAffichees = computed(() => {
-    const debut = (page.value - 1) * perPage.value
-    return lignes.value.slice(debut, debut + perPage.value)
-})
 
-watch(perPage, () => { page.value = 1 })
+let lignesRequestId = 0
 
 async function chargerLignes() {
+    const requestId = ++lignesRequestId
     loading.value = true
-    try {
-        const data = await getItems('organism-interactions', { occurrenceID: idOccurrence })
-        const interactions = data.items ?? data ?? []
 
-        // sécurité : si le backend ignore le paramètre, on filtre ici (occurrence source)
-        lignes.value = interactions.filter(l =>
-            (l.occurrence?.occurrenceID ?? l.occurrenceID) === idOccurrence
+    try {
+        // Interactions dont l'occurrence source est l'occurrence courante
+        const { items, total: totalServeur } = await getItems(
+            'organism-interactions',
+            { 'occurrence.occurrenceID': idOccurrence },
+            { page: page.value, perPage: perPage.value }
         )
-        if (page.value > totalPages.value) page.value = totalPages.value
+
+        // Réponse d'une requête plus récente déjà en cours : on ignore celle-ci
+        if (requestId !== lignesRequestId) return
+
+        // Page devenue vide : reculer d'une page
+        if (items.length === 0 && page.value > 1) {
+            page.value--
+            return
+        }
+
+        lignes.value = items
+        total.value = totalServeur ?? 0
     }
     catch (err) {
+        if (requestId !== lignesRequestId) return
+        lignes.value = []
+        total.value = 0
         error.value = 'Erreur lors du chargement des interactions : ' + err.message
     }
     finally {
-        loading.value = false
+        if (requestId === lignesRequestId) loading.value = false
     }
+}
+
+// Nouvelle taille de page : retour page 1
+watch(perPage, () => {
+    if (page.value !== 1) {
+        page.value = 1            // le watcher de page fera le fetch
+    } else {
+        chargerLignes()
+    }
+})
+
+watch(page, chargerLignes)
+
+// Recharge le tableau après un ajout (page 1)
+function rafraichir() {
+    if (page.value !== 1) {
+        page.value = 1
+        return Promise.resolve()
+    }
+    return chargerLignes()
 }
 
 /* ------------------------------------------------------------------ */
@@ -150,8 +184,6 @@ async function creerType() {
 const showForm = ref(false)
 const formRef = ref(null)
 const saving = ref(false)
-const success = ref('')
-const error = ref('')
 const submitted = ref(false)
 const comboKey = ref(0)          // change pour vider / rafraîchir les listes de recherche
 
@@ -217,7 +249,7 @@ async function enregistrer() {
         })
         success.value = 'Ligne enregistrée.'
         resetForm()
-        await chargerLignes()
+        await rafraichir()
     }
     catch (err) {
         error.value = 'Erreur lors de l\'enregistrement : ' + err.message
@@ -303,7 +335,7 @@ onMounted(async () => {
                 </tr>
 
                 <template v-else>
-                  <tr v-for="l in lignesAffichees" :key="l.organismInteractionID ?? l.organism_interactionID">
+                  <tr v-for="l in lignes" :key="l.organismInteractionID ?? l.organism_interactionID">
                     <td>{{ l.organismInteractionType?.type }}</td>
                     <td>{{ libelleCible(l) }}</td>
                     <td>{{ l.organismInteractionDescription }}</td>

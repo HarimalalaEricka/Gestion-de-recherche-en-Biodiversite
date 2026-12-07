@@ -20,6 +20,9 @@ const API = {
     identifications: 'identifications'
 }
 
+const success = ref('')
+const error = ref('')
+
 /* ------------------------------------------------------------------ */
 /* Occurrence courante (pour retrouver l'événement et le dataset)      */
 /* ------------------------------------------------------------------ */
@@ -42,15 +45,18 @@ function tronquer(texte, max = 80) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Listes de référence                                                 */
+/* Listes de référence (pour le formulaire)                            */
 /* ------------------------------------------------------------------ */
 
 const referenceItems = ref([])
+const referencesParId = ref({})
 const identificationItems = ref([])
 
 async function chargerReferences() {
     const data = await getItems(API.references)
-    referenceItems.value = (data.items ?? data ?? []).map(r => ({
+    const liste = data.items ?? data ?? []
+    referencesParId.value = Object.fromEntries(liste.map(r => [r.referenceID, r]))
+    referenceItems.value = liste.map(r => ({
         referenceID: r.referenceID,
         referenceType: r.referenceType,
         label: `${r.referenceType ?? ''} — ${tronquer(r.reference, 70)}`.replace(/^ — /, '')
@@ -75,70 +81,127 @@ const typesExistants = computed(() => {
 })
 
 /* ------------------------------------------------------------------ */
-/* Tableau (références liées à l'événement et aux identifications)     */
+/* Lecture d'un lien (clé composite : objet imbriqué ou id seul)       */
 /* ------------------------------------------------------------------ */
 
+function idIdentificationDuLien(l) {
+    return idDe(l.identificationID ?? l.identification ?? l.id?.identificationID, 'identificationID')
+}
+
+function referenceDuLien(l) {
+    const brut = l.referenceID ?? l.bibliographicResource ?? l.reference ?? l.id?.referenceID
+    if (brut && typeof brut === 'object') return brut
+    return referencesParId.value[brut] ?? null
+}
+
+/* ------------------------------------------------------------------ */
+/* Tableau (pagination côté backend)                                   */
+/* ------------------------------------------------------------------ */
+
+// Source affichée : un seul endpoint à la fois, donc une pagination cohérente
+const source = ref('evenement')          // 'evenement' | 'identification'
+
 const lignes = ref([])
+const total = ref(0)
 const loading = ref(false)
 const page = ref(1)
-const perPage = ref(5)
+const perPage = ref(10)
 
-const total = computed(() => lignes.value.length)
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / perPage.value)))
-const lignesAffichees = computed(() => {
-    const debut = (page.value - 1) * perPage.value
-    return lignes.value.slice(debut, debut + perPage.value)
-})
 
-watch(perPage, () => { page.value = 1 })
+// Endpoint et filtres selon la cible (à ajuster si les noms de champs diffèrent)
+function endpointPour(cible) {
+    return cible === 'evenement' ? API.liensEvenement : API.liensIdentification
+}
+
+function filtresListe(cible) {
+    return cible === 'evenement'
+        ? { 'event.eventID': idEvent.value }
+        : { 'identification.occurrence.occurrenceID': idOccurrence }
+}
+
+let lignesRequestId = 0
 
 async function chargerLignes() {
+    const requestId = ++lignesRequestId
     loading.value = true
+
     try {
-        const [dataEv, dataId] = await Promise.all([
-            getItems(API.liensEvenement, { eventID: idEvent.value }),
-            getItems(API.liensIdentification, { occurrenceID: idOccurrence })
-        ])
+        const cible = source.value
+        const { items, total: totalServeur } = await getItems(
+            endpointPour(cible),
+            filtresListe(cible),
+            { page: page.value, perPage: perPage.value }
+        )
 
-        const idsIdentifications = new Set(identificationItems.value.map(i => i.identificationID))
+        if (requestId !== lignesRequestId) return
 
-        // Liens avec l'événement (filtre de sécurité si le backend ignore le paramètre)
-        const liensEvenement = (dataEv.items ?? dataEv ?? [])
-            .filter(l => (l.event?.eventID ?? l.eventID ?? l.id?.eventID) === idEvent.value)
-            .map(l => ({
-                cle: `ev-${l.bibliographicResource?.referenceID}`,
-                referenceID: l.bibliographicResource?.referenceID,
-                cible: 'evenement',
-                ref: l.bibliographicResource,
-                lieA: 'Événement'
-            }))
+        // Page devenue vide : reculer d'une page
+        if (items.length === 0 && page.value > 1) {
+            page.value--
+            return
+        }
 
-        // Liens avec les identifications de l'occurrence
-        const liensIdentification = (dataId.items ?? dataId ?? [])
-            .filter(l => idsIdentifications.has(
-                l.identification?.identificationID ?? l.identificationID ?? l.id?.identificationID
-            ))
+        lignes.value = items
             .map(l => {
-                const idIdent = l.identification?.identificationID ?? l.identificationID ?? l.id?.identificationID
+                const r = referenceDuLien(l)
+                if (!r) return null
+
+                if (cible === 'evenement') {
+                    return { cle: `ev-${r.referenceID}`, ref: r, lieA: 'Événement' }
+                }
+
+                const idIdent = idIdentificationDuLien(l)
                 const nom = identificationItems.value.find(i => i.identificationID === idIdent)?.label
                 return {
-                    cle: `id-${idIdent}-${l.bibliographicResource?.referenceID}`,
-                    referenceID: l.bibliographicResource?.referenceID,
-                    cible: `identification-${idIdent}`,
-                    ref: l.bibliographicResource,
+                    cle: `id-${idIdent}-${r.referenceID}`,
+                    ref: r,
                     lieA: `Identification : ${nom ?? '#' + idIdent}`
                 }
             })
+            .filter(Boolean)
 
-        lignes.value = [...liensEvenement, ...liensIdentification].filter(l => l.ref)
-        if (page.value > totalPages.value) page.value = totalPages.value
+        total.value = totalServeur ?? 0
     }
     catch (err) {
+        if (requestId !== lignesRequestId) return
+        lignes.value = []
+        total.value = 0
         error.value = 'Erreur lors du chargement des références : ' + err.message
     }
     finally {
-        loading.value = false
+        if (requestId === lignesRequestId) loading.value = false
     }
+}
+
+// Changement de source ou de taille de page : retour page 1
+watch([source, perPage], () => {
+    if (page.value !== 1) {
+        page.value = 1            // le watcher de page fera le fetch
+    } else {
+        chargerLignes()
+    }
+})
+
+watch(page, chargerLignes)
+
+// Recharge le tableau après un ajout (page 1)
+function rafraichir() {
+    if (page.value !== 1) {
+        page.value = 1
+        return Promise.resolve()
+    }
+    return chargerLignes()
+}
+
+// La référence est-elle déjà liée à cette cible ? (vérifié côté backend)
+async function dejaLie(idReference, cible, idIdentification) {
+    const filtres = cible === 'evenement'
+        ? { 'event.eventID': idEvent.value }
+        : { 'identification.identificationID': idIdentification }
+
+    const { items } = await getItems(endpointPour(cible), filtres, { page: 1, perPage: 1000 })
+    return items.some(l => referenceDuLien(l)?.referenceID === idReference)
 }
 
 /* ------------------------------------------------------------------ */
@@ -148,8 +211,6 @@ async function chargerLignes() {
 const showForm = ref(false)
 const formRef = ref(null)
 const saving = ref(false)
-const success = ref('')
-const error = ref('')
 const submitted = ref(false)
 const comboKey = ref(0)          // change pour vider les listes de recherche
 
@@ -195,46 +256,47 @@ async function enregistrer() {
 
     if (!formRef.value.checkValidity()) return
 
+    const cible = lierA.value
+
     // Cible du lien
-    const idIdentification = lierA.value === 'identification'
+    const idIdentification = cible === 'identification'
         ? idDe(identificationChoisie.value, 'identificationID')
         : null
 
-    if (lierA.value === 'identification' && !idIdentification) {
+    if (cible === 'identification' && !idIdentification) {
         error.value = "Choisissez une « Identification » dans la liste."
         return
     }
-    if (lierA.value === 'evenement' && !idEvent.value) {
+    if (cible === 'evenement' && !idEvent.value) {
         error.value = "Événement introuvable pour cette occurrence."
         return
-    }
-
-    // Référence existante : on vérifie qu'elle est choisie et pas déjà liée à cette cible
-    let idReference = null
-    if (modeReference.value === 'existante') {
-        idReference = idDe(referenceChoisie.value, 'referenceID')
-        if (!idReference) {
-            error.value = "Choisissez une « Référence » dans la liste, ou créez-en une nouvelle."
-            return
-        }
-        const cible = lierA.value === 'evenement' ? 'evenement' : `identification-${idIdentification}`
-        if (lignes.value.some(l => l.referenceID === idReference && l.cible === cible)) {
-            error.value = "Cette référence est déjà liée à cette cible."
-            return
-        }
     }
 
     saving.value = true
     let creee = false
     try {
+        // Référence existante : choisie et pas déjà liée à cette cible
+        let idReference = null
+        if (modeReference.value === 'existante') {
+            idReference = idDe(referenceChoisie.value, 'referenceID')
+            if (!idReference) {
+                error.value = "Choisissez une « Référence » dans la liste, ou créez-en une nouvelle."
+                return
+            }
+            if (await dejaLie(idReference, cible, idIdentification)) {
+                error.value = "Cette référence est déjà liée à cette cible."
+                return
+            }
+        }
+
         // 1. Création de la référence si elle est nouvelle
         if (modeReference.value === 'nouvelle') {
-            const ref = await insertItem(API.references, {
+            const nouvelle = await insertItem(API.references, {
                 referenceType: nouveauType.value.trim(),
                 reference: nouvelleReference.value.trim(),
                 referenceRemarks: nouvellesRemarques.value
             })
-            idReference = ref?.referenceID
+            idReference = nouvelle?.referenceID
             if (!idReference) {
                 throw new Error("l'API n'a pas renvoyé l'identifiant de la référence créée")
             }
@@ -242,22 +304,31 @@ async function enregistrer() {
         }
 
         // 2. Lien avec l'événement ou l'identification
-        if (lierA.value === 'evenement') {
+        //    (reference + bibliographicResource : garde celui qui correspond à ton entité)
+        if (cible === 'evenement') {
             await insertItem(API.liensEvenement, {
                 event: { eventID: idEvent.value },
-                reference: { referenceID: idReference }
+                reference: { referenceID: idReference },
+                bibliographicResource: { referenceID: idReference }
             })
         } else {
             await insertItem(API.liensIdentification, {
                 identification: { identificationID: idIdentification },
-                reference: { referenceID: idReference }
+                reference: { referenceID: idReference },
+                bibliographicResource: { referenceID: idReference }
             })
         }
 
         success.value = 'Ligne enregistrée.'
         resetForm()
         await chargerReferences()
-        await chargerLignes()
+
+        // Affiche la source qui vient de recevoir la ligne
+        if (source.value !== cible) {
+            source.value = cible          // le watcher recharge à la page 1
+        } else {
+            await rafraichir()
+        }
     }
     catch (err) {
         error.value = creee
@@ -273,8 +344,9 @@ async function enregistrer() {
 onMounted(async () => {
     try {
         await chargerOccurrence()      // nécessaire pour connaître l'événement
+        // Références et identifications d'abord : utiles pour résoudre les liens
         await Promise.all([chargerReferences(), chargerIdentifications()])
-        await chargerLignes()          // après les identifications, pour résoudre les noms
+        await chargerLignes()
     }
     catch (err) {
         error.value = 'Erreur lors du chargement : ' + err.message
@@ -321,6 +393,16 @@ onMounted(async () => {
 
         <div class="card-body d-grid gap-3">
 
+          <!-- Source affichée -->
+          <div class="row g-2">
+            <div class="col-md-4">
+              <select class="form-select form-select-sm" v-model="source" aria-label="Références affichées">
+                <option value="evenement">Références de l'événement</option>
+                <option value="identification">Références des identifications</option>
+              </select>
+            </div>
+          </div>
+
           <div class="table-responsive">
             <table class="table table-hover align-middle mb-0">
               <thead>
@@ -344,7 +426,7 @@ onMounted(async () => {
                 </tr>
 
                 <template v-else>
-                  <tr v-for="l in lignesAffichees" :key="l.cle">
+                  <tr v-for="l in lignes" :key="l.cle">
                     <td>{{ l.ref.referenceType }}</td>
                     <td>{{ l.ref.reference }}</td>
                     <td>{{ l.lieA }}</td>

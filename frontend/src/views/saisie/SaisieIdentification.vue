@@ -5,12 +5,12 @@ import { ref, computed, watch, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { getItemById, getItems, insertItem } from '../../services/api'
 import { assurerMediasTaxon } from '../../services/gbifMedia'
-
+import { useAccessError } from '../../composables/useAccessError'
 usePage()
 
 // URL de l'API GBIF, définie dans .env
 const GBIF_API = (import.meta.env.VITE_GBIF_API_URL || '').replace(/\/$/, '')
-
+const { gererAcces } = useAccessError()
 const route = useRoute()
 const idOccurrence = ref(route.params.idOccurrence)
 const idEvent = ref(0)
@@ -68,6 +68,7 @@ async function fetchOccurrence() {
         idEvent.value = occurrence.value.event?.eventID || 0
         idDataset.value = occurrence.value.event?.dataset?.datasetID || 0
     } catch (error) {
+        if (gererAcces(error)) return
         console.error("Erreur lors de la récupération de l'occurrence :", error)
     }
 }

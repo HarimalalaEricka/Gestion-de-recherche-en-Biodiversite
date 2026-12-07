@@ -1,11 +1,16 @@
 package mg.nexora.biodiversity.service;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import mg.nexora.biodiversity.model.NucleotideSequence;
 import mg.nexora.biodiversity.repository.NucleotideSequenceRepository;
+import mg.nexora.biodiversity.util.FilterSpec;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import jakarta.persistence.EntityNotFoundException;
 
 @Service
 @Transactional
@@ -17,8 +22,8 @@ public class NucleotideSequenceService {
     }
 
     @Transactional(readOnly = true)
-    public List<NucleotideSequence> findAll() {
-        return repository.findAll();
+    public Page<NucleotideSequence> findAll(Map<String, String> params, Pageable pageable) {
+        return repository.findAll(FilterSpec.<NucleotideSequence>from(params), pageable);
     }
 
     @Transactional(readOnly = true)

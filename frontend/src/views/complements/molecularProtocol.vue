@@ -18,6 +18,9 @@ const API = {
     protocols: 'protocols'
 }
 
+const success = ref('')
+const error = ref('')
+
 /* ------------------------------------------------------------------ */
 /* Occurrence courante (uniquement pour les liens des onglets)         */
 /* ------------------------------------------------------------------ */
@@ -49,22 +52,16 @@ async function chargerProtocoles() {
 }
 
 /* ------------------------------------------------------------------ */
-/* Tableau                                                             */
+/* Tableau (pagination côté backend)                                   */
 /* ------------------------------------------------------------------ */
 
 const lignes = ref([])
+const total = ref(0)
 const loading = ref(false)
 const page = ref(1)
-const perPage = ref(5)
+const perPage = ref(10)
 
-const total = computed(() => lignes.value.length)
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / perPage.value)))
-const lignesAffichees = computed(() => {
-    const debut = (page.value - 1) * perPage.value
-    return lignes.value.slice(debut, debut + perPage.value)
-})
-
-watch(perPage, () => { page.value = 1 })
 
 // Nom du protocole d'une ligne : via la liste chargée, sinon via l'objet imbriqué
 function nomProtocole(l) {
@@ -74,19 +71,61 @@ function nomProtocole(l) {
         ?? ''
 }
 
+let lignesRequestId = 0
+
 async function chargerLignes() {
+    const requestId = ++lignesRequestId
     loading.value = true
+
     try {
-        const data = await getItems(API.molecularProtocols)
-        lignes.value = data.items ?? data ?? []
-        if (page.value > totalPages.value) page.value = totalPages.value
+        // Pas de filtre : les protocoles moléculaires ne dépendent pas de l'occurrence
+        const { items, total: totalServeur } = await getItems(
+            API.molecularProtocols,
+            {},
+            { page: page.value, perPage: perPage.value }
+        )
+
+        // Réponse d'une requête plus récente déjà en cours : on ignore celle-ci
+        if (requestId !== lignesRequestId) return
+
+        // Page devenue vide : reculer d'une page
+        if (items.length === 0 && page.value > 1) {
+            page.value--
+            return
+        }
+
+        lignes.value = items
+        total.value = totalServeur ?? 0
     }
     catch (err) {
+        if (requestId !== lignesRequestId) return
+        lignes.value = []
+        total.value = 0
         error.value = 'Erreur lors du chargement des protocoles moléculaires : ' + err.message
     }
     finally {
-        loading.value = false
+        if (requestId === lignesRequestId) loading.value = false
     }
+}
+
+// Nouvelle taille de page : retour page 1
+watch(perPage, () => {
+    if (page.value !== 1) {
+        page.value = 1            // le watcher de page fera le fetch
+    } else {
+        chargerLignes()
+    }
+})
+
+watch(page, chargerLignes)
+
+// Recharge le tableau après un ajout (page 1)
+function rafraichir() {
+    if (page.value !== 1) {
+        page.value = 1
+        return Promise.resolve()
+    }
+    return chargerLignes()
 }
 
 /* ------------------------------------------------------------------ */
@@ -96,8 +135,6 @@ async function chargerLignes() {
 const showForm = ref(false)
 const formRef = ref(null)
 const saving = ref(false)
-const success = ref('')
-const error = ref('')
 const submitted = ref(false)
 const comboKey = ref(0)          // change pour vider la liste de recherche
 
@@ -149,7 +186,7 @@ async function enregistrer() {
         })
         success.value = 'Ligne enregistrée.'
         resetForm()
-        await chargerLignes()
+        await rafraichir()
     }
     catch (err) {
         error.value = 'Erreur lors de l\'enregistrement : ' + err.message
@@ -163,8 +200,8 @@ onMounted(async () => {
     // Les onglets ont besoin de l'événement / du dataset, mais cela ne doit pas bloquer la page
     chargerOccurrence().catch(() => {})
     try {
-        await chargerProtocoles()
-        await chargerLignes()          // après la liste des protocoles, pour résoudre les noms
+        // Les noms du tableau se mettent à jour dès que la liste des protocoles arrive (réactif)
+        await Promise.all([chargerProtocoles(), chargerLignes()])
     }
     catch (err) {
         error.value = 'Erreur lors du chargement : ' + err.message
@@ -231,7 +268,7 @@ onMounted(async () => {
                 </tr>
 
                 <template v-else>
-                  <tr v-for="l in lignesAffichees" :key="l.molecularProtocolID">
+                  <tr v-for="l in lignes" :key="l.molecularProtocolID">
                     <td>{{ nomProtocole(l) }}</td>
                     <td>{{ l.assayType }}</td>
                     <td>{{ l.molecularProtocolRemarks }}</td>
@@ -247,7 +284,7 @@ onMounted(async () => {
 
             <div class="d-flex align-items-center gap-2">
               <select class="form-select form-select-sm w-auto" v-model.number="perPage" aria-label="Lignes par page">
-                <option :value="5">5</option>
+                <option :value="1">5</option>
                 <option :value="10">10</option>
                 <option :value="20">20</option>
               </select>

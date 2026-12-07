@@ -21,6 +21,9 @@ const API = {
     identifications: 'identifications'
 }
 
+const success = ref('')
+const error = ref('')
+
 /* ------------------------------------------------------------------ */
 /* Occurrence courante (pour retrouver l'événement et le dataset)      */
 /* ------------------------------------------------------------------ */
@@ -76,7 +79,7 @@ function occurrenceDe(l) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Listes de référence                                                 */
+/* Listes de référence (pour le formulaire et les libellés)            */
 /* ------------------------------------------------------------------ */
 
 const sequenceItems = ref([])
@@ -126,39 +129,72 @@ async function chargerIdentifications() {
 }
 
 /* ------------------------------------------------------------------ */
-/* Tableau                                                             */
+/* Tableau (pagination côté backend)                                   */
 /* ------------------------------------------------------------------ */
 
 const lignes = ref([])
+const total = ref(0)
 const loading = ref(false)
 const page = ref(1)
 const perPage = ref(5)
 
-const total = computed(() => lignes.value.length)
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / perPage.value)))
-const lignesAffichees = computed(() => {
-    const debut = (page.value - 1) * perPage.value
-    return lignes.value.slice(debut, debut + perPage.value)
-})
 
-watch(perPage, () => { page.value = 1 })
+let lignesRequestId = 0
 
 async function chargerLignes() {
+    const requestId = ++lignesRequestId
     loading.value = true
-    try {
-        const data = await getItems(API.analyses, { eventID: idEvent.value })
-        const analyses = data.items ?? data ?? []
 
-        // sécurité : si le backend ignore le paramètre, on filtre ici
-        lignes.value = analyses.filter(a => (a.event?.eventID ?? a.eventID) === idEvent.value)
-        if (page.value > totalPages.value) page.value = totalPages.value
+    try {
+        // Analyses de l'événement de l'occurrence courante
+        const { items, total: totalServeur } = await getItems(
+            API.analyses,
+            { 'event.eventID': idEvent.value },
+            { page: page.value, perPage: perPage.value }
+        )
+
+        // Réponse d'une requête plus récente déjà en cours : on ignore celle-ci
+        if (requestId !== lignesRequestId) return
+
+        // Page devenue vide : reculer d'une page
+        if (items.length === 0 && page.value > 1) {
+            page.value--
+            return
+        }
+
+        lignes.value = items
+        total.value = totalServeur ?? 0
     }
     catch (err) {
+        if (requestId !== lignesRequestId) return
+        lignes.value = []
+        total.value = 0
         error.value = 'Erreur lors du chargement des analyses : ' + err.message
     }
     finally {
-        loading.value = false
+        if (requestId === lignesRequestId) loading.value = false
     }
+}
+
+// Nouvelle taille de page : retour page 1
+watch(perPage, () => {
+    if (page.value !== 1) {
+        page.value = 1            // le watcher de page fera le fetch
+    } else {
+        chargerLignes()
+    }
+})
+
+watch(page, chargerLignes)
+
+// Recharge le tableau après un ajout (page 1)
+function rafraichir() {
+    if (page.value !== 1) {
+        page.value = 1
+        return Promise.resolve()
+    }
+    return chargerLignes()
 }
 
 /* ------------------------------------------------------------------ */
@@ -211,8 +247,6 @@ async function creerSequence() {
 const showForm = ref(false)
 const formRef = ref(null)
 const saving = ref(false)
-const success = ref('')
-const error = ref('')
 const submitted = ref(false)
 const comboKey = ref(0)          // change pour vider / rafraîchir les listes de recherche
 
@@ -309,7 +343,7 @@ async function enregistrer() {
         await insertItem(API.analyses, corps)
         success.value = 'Ligne enregistrée.'
         resetForm()
-        await chargerLignes()
+        await rafraichir()
     }
     catch (err) {
         error.value = 'Erreur lors de l\'enregistrement : ' + err.message
@@ -322,13 +356,14 @@ async function enregistrer() {
 onMounted(async () => {
     try {
         await chargerOccurrence()      // nécessaire pour connaître l'événement
+        // Les libellés du tableau se mettent à jour dès que les listes arrivent (réactif)
         await Promise.all([
+            chargerLignes(),
             chargerSequences(),
             chargerProtocoles(),
             chargerEntites(),
             chargerIdentifications()
         ])
-        await chargerLignes()          // après les listes, pour résoudre les libellés
     }
     catch (err) {
         error.value = 'Erreur lors du chargement : ' + err.message
@@ -398,7 +433,7 @@ onMounted(async () => {
                 </tr>
 
                 <template v-else>
-                  <tr v-for="l in lignesAffichees" :key="l.nucleotideAnalysisID">
+                  <tr v-for="l in lignes" :key="l.nucleotideAnalysisID">
                     <td class="font-monospace">{{ etiquette(sequenceItems, 'nucleotideSequenceID', l.nucleotideSequence, libelleSequence) }}</td>
                     <td>{{ etiquette(protocoleItems, 'molecularProtocolID', l.molecularProtocol, libelleProtocole) }}</td>
                     <td>{{ etiquette(entiteItems, 'materialEntityID', l.materialEntity, libelleEntite) }}</td>

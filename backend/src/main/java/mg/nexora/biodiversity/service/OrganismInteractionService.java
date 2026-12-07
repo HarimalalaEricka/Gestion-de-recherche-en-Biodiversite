@@ -1,30 +1,31 @@
 package mg.nexora.biodiversity.service;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import mg.nexora.biodiversity.model.OrganismInteraction;
 import mg.nexora.biodiversity.repository.OrganismInteractionRepository;
+import mg.nexora.biodiversity.util.FilterSpec;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import jakarta.persistence.EntityNotFoundException;
 
 @Service
 @Transactional
-public class OrganismInteractionService {
+public class OrganismInteractionService extends SecuredService<OrganismInteraction> {
     private final OrganismInteractionRepository repository;
 
-    public OrganismInteractionService(OrganismInteractionRepository repository) {
+    public OrganismInteractionService(OrganismInteractionRepository repository, AccessGuard guard) {
+        super(repository, guard, "occurrence.event.dataset.recherche", "organismInteractionID");
         this.repository = repository;
     }
 
-    @Transactional(readOnly = true)
-    public List<OrganismInteraction> findAll() {
-        return repository.findAll();
-    }
-
-    @Transactional(readOnly = true)
-    public Optional<OrganismInteraction> findById(Integer id) {
-        return repository.findById(id);
-    }
+    // @Transactional(readOnly = true)
+    // public Optional<OrganismInteraction> findById(Integer id) {
+    //     return repository.findById(id);
+    // }
 
     public OrganismInteraction save(OrganismInteraction entity) {
         return repository.save(entity);

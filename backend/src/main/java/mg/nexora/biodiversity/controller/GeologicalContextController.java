@@ -1,12 +1,15 @@
 package mg.nexora.biodiversity.controller;
 
 import java.util.List;
+import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import mg.nexora.biodiversity.model.GeologicalContext;
 import mg.nexora.biodiversity.service.GeologicalContextService;
-
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.security.core.Authentication;
 @RestController
 @RequestMapping("/api/geological-contexts")
 public class GeologicalContextController {
@@ -17,8 +20,8 @@ public class GeologicalContextController {
     }
 
     @GetMapping
-    public List<GeologicalContext> findAll() {
-        return service.findAll();
+     public Page<GeologicalContext> findAll(@RequestParam Map<String, String> params, Pageable pageable) {
+        return service.findAll(params, pageable);
     }
 
     @GetMapping("/{id}")

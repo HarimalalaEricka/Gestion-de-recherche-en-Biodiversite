@@ -1,11 +1,15 @@
 package mg.nexora.biodiversity.controller;
 
 import java.util.List;
+import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import mg.nexora.biodiversity.model.MaterialEntity;
 import mg.nexora.biodiversity.service.MaterialEntityService;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.security.core.Authentication;
 
 @RestController
 @RequestMapping("/api/material-entitys")
@@ -17,8 +21,8 @@ public class MaterialEntityController {
     }
 
     @GetMapping
-    public List<MaterialEntity> findAll() {
-        return service.findAll();
+    public Page<MaterialEntity> findAll(@RequestParam Map<String, String> params, Pageable pageable) {
+        return service.findAll(params, pageable);
     }
 
     @GetMapping("/{id}")

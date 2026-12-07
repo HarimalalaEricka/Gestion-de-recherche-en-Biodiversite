@@ -2,52 +2,94 @@
 import { usePage } from '../../composables/usePage'
 import { ref, computed, watch, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
-import { insertItem, getItems } from '../../services/api'
+import { insertItem, getItems, getItemById } from '../../services/api'
 
 usePage()
 const route = useRoute()
 
 const idOccurrence = Number(route.params.idOccurrence)
-// À renseigner avec getItemById('occurrences', idOccurrence), comme dans la page des mesures
 const idEvent = ref(0)
 const idDataset = ref(0)
 
+const success = ref('')
+const error = ref('')
+
 /* ------------------------------------------------------------------ */
-/* Tableau                                                             */
+/* Occurrence courante (pour les liens des onglets)                    */
+/* ------------------------------------------------------------------ */
+
+async function chargerOccurrence() {
+    const occ = await getItemById('occurrences', idOccurrence)
+    idEvent.value = occ?.event?.eventID ?? occ?.eventID ?? 0
+    idDataset.value = occ?.event?.dataset?.datasetID ?? occ?.event?.datasetID ?? 0
+}
+
+/* ------------------------------------------------------------------ */
+/* Tableau (pagination côté backend)                                   */
 /* ------------------------------------------------------------------ */
 
 const lignes = ref([])
+const total = ref(0)
 const loading = ref(false)
 const page = ref(1)
-const perPage = ref(5)
+const perPage = ref(10)
 
-const total = computed(() => lignes.value.length)
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / perPage.value)))
 
-const lignesAffichees = computed(() => {
-    const debut = (page.value - 1) * perPage.value
-    return lignes.value.slice(debut, debut + perPage.value)
-})
-
-// Retour à la page 1 quand on change le nombre de lignes par page
-watch(perPage, () => {
-    page.value = 1
-})
+let lignesRequestId = 0
 
 async function chargerLignes() {
+    const requestId = ++lignesRequestId
     loading.value = true
+
     try {
-        const data = await getItems('geological-contexts', { occurrenceID: idOccurrence })
-        lignes.value = data.items ?? []
-        // Si on a supprimé des lignes, on évite de rester sur une page vide
-        if (page.value > totalPages.value) page.value = totalPages.value
+        const { items, total: totalServeur } = await getItems(
+            'geological-contexts',
+            { 'occurrence.occurrenceID': idOccurrence },
+            { page: page.value, perPage: perPage.value }
+        )
+
+        // Réponse d'une requête plus récente déjà en cours : on ignore celle-ci
+        if (requestId !== lignesRequestId) return
+
+        // Page devenue vide : reculer d'une page
+        if (items.length === 0 && page.value > 1) {
+            page.value--
+            return
+        }
+
+        lignes.value = items
+        total.value = totalServeur ?? 0
     }
     catch (err) {
+        if (requestId !== lignesRequestId) return
+        lignes.value = []
+        total.value = 0
         error.value = 'Erreur lors du chargement des lignes : ' + err.message
     }
     finally {
-        loading.value = false
+        if (requestId === lignesRequestId) loading.value = false
     }
+}
+
+// Nouvelle taille de page : retour page 1
+watch(perPage, () => {
+    if (page.value !== 1) {
+        page.value = 1            // le watcher de page fera le fetch
+    } else {
+        chargerLignes()
+    }
+})
+
+watch(page, chargerLignes)
+
+// Recharge le tableau après un ajout (page 1)
+function rafraichir() {
+    if (page.value !== 1) {
+        page.value = 1
+        return Promise.resolve()
+    }
+    return chargerLignes()
 }
 
 /* ------------------------------------------------------------------ */
@@ -57,8 +99,6 @@ async function chargerLignes() {
 const showForm = ref(false)
 const formRef = ref(null)
 const saving = ref(false)
-const success = ref('')
-const error = ref('')
 const submitted = ref(false)
 
 const groupe = ref('')
@@ -120,7 +160,7 @@ async function enregistrer() {
         })
         success.value = 'Ligne enregistrée.'
         resetForm()
-        await chargerLignes()
+        await rafraichir()
     }
     catch (err) {
         error.value = 'Erreur lors de l\'enregistrement : ' + err.message
@@ -130,8 +170,12 @@ async function enregistrer() {
     }
 }
 
-onMounted(() => {
-    chargerLignes()
+onMounted(async () => {
+    // Les deux chargements sont indépendants : une erreur de l'un ne bloque pas l'autre
+    chargerOccurrence().catch(err => {
+        error.value = 'Erreur lors du chargement de l\'occurrence : ' + err.message
+    })
+    await chargerLignes()
 })
 </script>
 
@@ -197,7 +241,7 @@ onMounted(() => {
                 </tr>
 
                 <template v-else>
-                  <tr v-for="l in lignesAffichees" :key="l.geologicalContextID">
+                  <tr v-for="l in lignes" :key="l.geologicalContextID">
                     <td>{{ l.group }}</td>
                     <td>{{ l.formation }}</td>
                     <td>{{ l.member }}</td>
