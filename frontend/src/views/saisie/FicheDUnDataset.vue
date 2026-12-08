@@ -59,6 +59,7 @@ async function fetchUtilisateurByAgentId() {
 
 const totalEventsDataset = ref(0)
 const totalObservation = ref(0)
+const totalTaxons = ref(0)
 
 async function fetchTotalEvents() {
     try {
@@ -85,6 +86,30 @@ async function fetchTotalObservations() {
     } catch (e) {
         console.error('Erreur chargement du total des événements :', e)
         totalObservation.value = 0
+    }
+}
+
+async function fetchTotalTaxons() {
+    try {
+        const { items } = await getItems(
+            'identifications',
+            { 'occurrence.event.dataset.datasetID': idDataset },
+            { page: 1, perPage: 100 }
+        )
+
+        const taxonIDs = new Set(
+            items
+                .map(i => i.taxon?.taxonID)
+                .filter(id => id != null)
+        )
+
+        totalTaxons.value = taxonIDs.size
+
+        console.log('Total des taxons distincts :', totalTaxons.value)
+
+    } catch (e) {
+        console.error('Erreur chargement du total des taxons :', e)
+        totalTaxons.value = 0
     }
 }
 
@@ -236,6 +261,7 @@ onMounted(() => {
     fetchTotalEvents()
     fetchEvents()
     fetchTotalObservations()
+    fetchTotalTaxons()
 })
 </script>
 
@@ -285,7 +311,7 @@ onMounted(() => {
       <div class="col">
         <div class="card">
           <div class="card-body">
-            <div class="fs-3 fw-semibold">48</div>
+            <div class="fs-3 fw-semibold">{{ totalTaxons }}</div>
             <div class="text-body-secondary">taxons</div>
           </div>
         </div>

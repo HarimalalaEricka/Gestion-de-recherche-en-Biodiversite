@@ -169,7 +169,7 @@ async function fetchCollaborateurs(rechercheID) {
   try {
     const { total: t } = await getItems(
       "agent-recherches",
-      { "recherche.rechercheID": rechercheID },
+      { "recherche.rechercheID": rechercheID, statut: "ACCEPTEE" },
       { page: 1, perPage: 1 }
     );
 

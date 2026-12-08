@@ -1,7 +1,7 @@
 
 <script setup>
 import { usePage } from '../../composables/usePage'
-import { ref, onMounted, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { getItemById, getItems } from '../../services/api'
 import { useAccessError } from '../../composables/useAccessError'
@@ -9,23 +9,30 @@ import { useAccessError } from '../../composables/useAccessError'
 usePage()
 const { gererAcces } = useAccessError()
 const route = useRoute()
-
 const idOccurrence = Number(route.params.idOccurrence)
 
 const occurrence = ref(null)
 const identifications = ref([])
 const medias = ref([])
 const mesures = ref([])
+const references = ref([])
+const materiels = ref([])
+const analyses = ref([])
+const interactions = ref([])
+const contextesGeo = ref([])
 
-const page = ref(1)
-const perPage = ref(10)
-const total = ref(0)
+const TYPES_REF = {
+    BOOK: 'Livre',
+    JOURNAL_ARTICLE: 'Article de revue',
+    WEBSITE: 'Site web',
+    REPORT: 'Rapport',
+    THESIS: 'Thèse',
+    CONFERENCE_PAPER: 'Communication',
+    DATASET: 'Jeu de données',
+    OTHER: 'Autre'
+}
 
-const totalPages = computed(() =>
-    Math.max(1, Math.ceil(total.value / perPage.value))
-)
-
-// Navigation de la galerie
+// Galerie
 const mediaPosition = ref(0)
 
 const nextMedias = () => {
@@ -41,132 +48,176 @@ const previousMedias = () => {
 }
 
 const formatDate = (d) =>
-    d ? new Date(d).toLocaleDateString('fr-FR') : '-'
+    (d ? new Date(d).toLocaleDateString('fr-FR') : '-')
 
-const isAccepted = (identification) =>
-    identification?.isAcceptedIdentification === true
+async function liste(endpoint, filtres, sort) {
+    try {
+        const { items } = await getItems(
+            endpoint,
+            filtres,
+            { page: 1, perPage: 100, ...(sort && { sort }) }
+        )
+        return items
+    } catch (e) {
+        console.error(`Erreur ${endpoint} :`, e)
+        return []
+    }
+}
 
-async function fetchOccurrence() {
+async function fetchComplements(idEvent) {
+    const [refEvent, refIdent, adn] = await Promise.all([
+        liste('event-references', { 'event.eventID': idEvent }),
+        liste('identification-references', {
+            'identification.occurrence.occurrenceID': idOccurrence
+        }),
+        liste('nucleotide-analysiss', { 'event.eventID': idEvent })
+    ])
+
+    const inter = await liste('organism-interactions', {
+        'event.eventID': idEvent
+    })
+
+    references.value = [...new Map(
+        [...refEvent, ...refIdent]
+            .map(l => l.bibliographicResource ?? l.reference)
+            .filter(Boolean)
+            .map(r => [r.referenceID, r])
+    ).values()]
+
+    analyses.value = adn
+
+    // Garde les interactions où cette occurrence est la source ou la cible
+    interactions.value = inter.filter(i =>
+        Object.values(i).some(v => v?.occurrenceID === idOccurrence)
+    )
+}
+
+const texte = (v) =>
+    (v === null || v === undefined || v === '' ? '-' : v)
+
+// Compléments
+const blocs = computed(() => [
+    {
+        titre: 'Contexte géologique',
+        icone: 'bi-layers',
+        lignes: contextesGeo.value.map(c => [
+            ['Groupe', c.group],
+            ['Formation', c.formation],
+            ['Membre', c.member],
+            ['Couche', c.bed],
+            ['Période la plus ancienne', c.earliestPeriodOrLowestSystem],
+            ['Période la plus récente', c.latestPeriodOrHighestSystem],
+            ['Étage le plus ancien', c.earliestAgeOrLowestStage],
+            ['Étage le plus récent', c.latestAgeOrHighestStage]
+        ])
+    },
+    {
+        titre: 'Interactions entre organismes',
+        icone: 'bi-arrow-left-right',
+        lignes: interactions.value.map(i => [
+            ['Type', i.organismInteractionType?.type],
+            ['Description', i.description]
+        ])
+    },
+    {
+        titre: 'Matériel / collection',
+        icone: 'bi-box-seam',
+        lignes: materiels.value.map(m => [
+            ['Institution', m.institutionCode],
+            ['Collection', m.collectionCode],
+            ['N° de catalogue', m.catalogNumber],
+            ['Catégorie', m.materialEntityCategory?.category],
+            ['Type', m.materialEntityType?.type],
+            ['Préparations', m.preparations],
+            ['Disposition', m.disposition],
+            ['Remarques', m.materialEntityRemarks]
+        ])
+    },
+    {
+        titre: "Analyses ADN de l'événement",
+        icone: 'bi-eyedropper',
+        lignes: analyses.value.map(a => [
+            ['Protocole', a.molecularProtocol?.protocol?.protocolName],
+            ["Type d'essai", a.molecularProtocol?.assayType],
+            ['Séquence', a.nucleotideSequence?.sequence],
+            ['Lectures', a.readCount ?? a.readCount_],
+            ['Total des lectures', a.totalReadCount ?? a.totalReadCount_]
+        ])
+    },
+    {
+        titre: 'Bibliographie et ressources',
+        icone: 'bi-journal-text',
+        lignes: references.value.map(r => [
+            ['Type', TYPES_REF[r.referenceType] ?? r.referenceType],
+            ['Référence', r.reference],
+            ['Remarques', r.referenceRemarks]
+        ])
+    }
+])
+
+onMounted(async () => {
+    const parOccurrence = {
+        'occurrence.occurrenceID': idOccurrence
+    }
+
+    // L'occurrence d'abord : si l'accès est refusé, on s'arrête là
     try {
         occurrence.value = await getItemById(
             'occurrences',
             idOccurrence
         )
-        console.log('occurrence =', occurrence.value)
     } catch (e) {
         if (gererAcces(e)) return
-        console.error(
-            "Erreur lors du chargement de l'occurrence : ",
-            e
-        )
+        console.error("Erreur lors du chargement de l'occurrence :", e)
+        return
     }
-}
 
-async function fetchIdentifications() {
-    try {
-        const { items, total: totalCount } = await getItems(
-            'identifications',
-            { 'occurrence.occurrenceID': idOccurrence },
-            {
-                page: page.value,
-                perPage: perPage.value,
-                sort: 'dateIdentified,desc'
-            }
-        )
+    liste('identifications', parOccurrence, 'dateIdentified,desc')
+        .then(v => { identifications.value = v })
 
-        identifications.value = items
-        total.value = totalCount
+    liste('medias', parOccurrence, 'mediaID,asc')
+        .then(v => { medias.value = v })
 
-    } catch (e) {
-        // if (gererAcces(error)) return
-        console.error(
-            'Erreur lors du chargement des identifications : ',
-            e
-        )
+    liste('measurement-or-facts', parOccurrence, 'measurementDeterminedDate,asc')
+        .then(v => { mesures.value = v })
+
+    // Compléments de l'occurrence
+    liste('geological-contexts', parOccurrence)
+        .then(v => { contextesGeo.value = v })
+
+    liste('occurrence-material-entitys', parOccurrence)
+        .then(v => {
+            materiels.value = v.map(l => l.materialEntity).filter(Boolean)
+        })
+
+    const idEvent = occurrence.value?.event?.eventID
+
+    if (idEvent) {
+        fetchComplements(idEvent)
     }
-}
-
-async function fetchMedias() {
-    try {
-        const { items } = await getItems(
-            'medias',
-            { 'occurrence.occurrenceID': idOccurrence },
-            {
-                page: 1,
-                perPage: 100,
-                sort: 'mediaID,asc'
-            }
-        )
-
-        medias.value = items
-        mediaPosition.value = 0
-
-    } catch (e) {
-        // if (gererAcces(error)) return
-        console.error(
-            'Erreur lors du chargement des médias : ',
-            e
-        )
-    }
-}
-async function fetchMesures() {
-    try {
-        const { items } = await getItems(
-            'measurement-or-facts',
-            { 'occurrence.occurrenceID': idOccurrence },
-            {
-                page: 1,
-                perPage: 100,
-                sort: 'measurementDeterminedDate,asc'
-            }
-        )
-
-        mesures.value = items
-        console.log('mesures =', mesures.value)
-        
-
-    } catch (e) {
-        console.error(
-            'Erreur lors du chargement des médias : ',
-            e
-        )
-    }
-}
-
-onMounted(() => {
-    fetchOccurrence()
-    fetchIdentifications()
-    fetchMedias()
-    fetchMesures()
 })
 </script>
 
 <template>
     <main id="content" class="p-4 d-grid gap-4 align-content-start">
 
-        <!-- FIL D'ARIANE -->
+        <!-- Fil d'Ariane -->
         <nav class="page-breadcrumb breadcrumb" aria-label="Fil d'Ariane">
             <ol class="breadcrumb mb-0">
                 <li class="breadcrumb-item">
-                    <router-link to="/accueil">
-                        Accueil
-                    </router-link>
+                    <router-link to="/accueil">Accueil</router-link>
                 </li>
-
                 <li class="breadcrumb-item active" aria-current="page">
-                    <router-link to="/partage/detail-d-une-observation">
-                        Détail d'une observation
-                    </router-link>
+                    Détail d'une observation
                 </li>
             </ol>
         </nav>
 
-        <!-- EN-TÊTE -->
+        <!-- Titre -->
         <div>
             <h1 class="h3 mb-0">
-                {{ occurrence?.organism?.organismName}}
+                {{ occurrence?.organism?.organismName }}
             </h1>
-
             <p class="text-body-secondary mb-0">
                 Observation n° {{ idOccurrence }}
             </p>
@@ -174,32 +225,28 @@ onMounted(() => {
 
         <div class="row g-4">
 
-            <!-- COLONNE GAUCHE -->
+            <!-- Colonne gauche -->
             <div class="col-lg-4 d-grid gap-3 align-content-start">
 
-                <!-- ÉVÉNEMENT -->
+                <!-- Événement -->
                 <div class="card">
                     <div class="card-header fw-semibold">
                         Événement
                     </div>
-
                     <div class="card-body">
                         <ul class="list-unstyled mb-0 d-grid gap-1">
                             <li>
                                 <span class="text-body-secondary">Date :</span>
                                 {{ formatDate(occurrence?.event?.eventDate) }}
                             </li>
-
                             <li>
                                 <span class="text-body-secondary">Recherche :</span>
                                 {{ occurrence?.event?.dataset?.recherche?.sujet || '-' }}
                             </li>
-
                             <li>
                                 <span class="text-body-secondary">Dataset :</span>
                                 {{ occurrence?.event?.dataset?.datasetName || '-' }}
                             </li>
-
                             <li>
                                 <span class="text-body-secondary">Protocole :</span>
                                 {{ occurrence?.event?.protocol?.protocolName || '-' }}
@@ -208,62 +255,53 @@ onMounted(() => {
                     </div>
                 </div>
 
-                <!-- LIEU -->
+                <!-- Lieu -->
                 <div class="card">
                     <div class="card-header fw-semibold">
                         Lieu
                     </div>
-
                     <div class="card-body">
                         <ul class="list-unstyled mb-0 d-grid gap-1">
                             <li>
                                 <span class="text-body-secondary">Pays :</span>
                                 {{ occurrence?.event?.location?.province?.pays?.pays || '-' }}
                             </li>
-
                             <li>
                                 <span class="text-body-secondary">Province :</span>
                                 {{ occurrence?.event?.location?.province?.province || '-' }}
                             </li>
-
                             <li>
                                 <span class="text-body-secondary">Commune :</span>
                                 {{ occurrence?.event?.location?.municipality || '-' }}
                             </li>
-
                             <li>
                                 <span class="text-body-secondary">Coordonnées :</span>
-                                {{ occurrence?.event?.location?.decimalLatitude ?? '-' }}
-                                ;
+                                {{ occurrence?.event?.location?.decimalLatitude ?? '-' }} ;
                                 {{ occurrence?.event?.location?.decimalLongitude ?? '-' }}
                             </li>
                         </ul>
                     </div>
                 </div>
 
-                <!-- ORGANISME ET OBSERVATION -->
+                <!-- Organisme -->
                 <div class="card">
                     <div class="card-header fw-semibold">
                         Organisme et observation
                     </div>
-
                     <div class="card-body">
                         <ul class="list-unstyled mb-0 d-grid gap-1">
                             <li>
                                 <span class="text-body-secondary">Portée :</span>
                                 {{ occurrence?.organism?.organismScope || '-' }}
                             </li>
-
                             <li>
                                 <span class="text-body-secondary">Détection :</span>
                                 {{ occurrence?.occurrenceStatus || '-' }}
                             </li>
-
                             <li>
                                 <span class="text-body-secondary">Type de donnée :</span>
                                 {{ occurrence?.basisOfRecord || '-' }}
                             </li>
-
                             <li>
                                 <span class="text-body-secondary">Nombre :</span>
                                 {{ occurrence?.individualCount ?? '-' }}
@@ -271,267 +309,211 @@ onMounted(() => {
                         </ul>
                     </div>
                 </div>
-                <!-- RÉFÉRENCES -->
-                <div class="card">
-                    <div class="card-header fw-semibold">
-                        Références
-                    </div>
+                <!-- Compléments : affichage compact en accordéon -->
+        <section class="d-grid gap-3">
+            <h2 class="h5 mb-0">Compléments</h2>
 
-                    <div class="card-body d-grid gap-3">
-                        <ul class="list-unstyled mb-0 d-grid gap-1">
-                            <li>
-                                Auteur, 2019. Titre de la référence.
-                            </li>
-                        </ul>
+            <div class="accordion" id="complementsAccordion">
+
+                <div
+                    v-for="(b, index) in blocs"
+                    :key="b.titre"
+                    class="accordion-item"
+                >
+                    <h3 class="accordion-header">
+                        <button
+                            class="accordion-button collapsed py-3"
+                            type="button"
+                            data-bs-toggle="collapse"
+                            :data-bs-target="`#complement-${index}`"
+                            aria-expanded="false"
+                            :aria-controls="`complement-${index}`"
+                        >
+                            <i class="bi me-2" :class="b.icone"></i>
+
+                            <span class="fw-semibold">
+                                {{ b.titre }}
+                            </span>
+
+                            <span class="badge bg-secondary ms-auto me-3">
+                                {{ b.lignes.length }}
+                            </span>
+                        </button>
+                    </h3>
+
+                    <div
+                        :id="`complement-${index}`"
+                        class="accordion-collapse collapse"
+                        data-bs-parent="#complementsAccordion"
+                    >
+                        <div class="accordion-body p-0">
+
+                            <div
+                                v-if="!b.lignes.length"
+                                class="p-3 text-body-secondary"
+                            >
+                                Aucune donnée disponible.
+                            </div>
+
+                            <div
+                                v-for="(ligne, n) in b.lignes"
+                                :key="n"
+                                class="complement-ligne p-3 border-bottom"
+                            >
+                                <dl class="row mb-0 g-2">
+                                    <template
+                                        v-for="[label, valeur] in ligne"
+                                        :key="label"
+                                    >
+                                        <dt class="col-sm-4 fw-normal text-body-secondary">
+                                            {{ label }}
+                                        </dt>
+
+                                        <dd class="col-sm-8 mb-0 text-break">
+                                            {{ texte(valeur) }}
+                                        </dd>
+                                    </template>
+                                </dl>
+                            </div>
+                        </div>
                     </div>
                 </div>
-                <!-- MATÉRIEL ET ADN -->
-                <div class="card">
-                    <div class="card-header fw-semibold">
-                        Matériel et ADN
-                    </div>
 
-                    <div class="card-body d-grid gap-3">
-                        <ul class="list-unstyled mb-0 d-grid gap-1">
-                            <li>
-                                <span class="text-body-secondary">Échantillon :</span>
-                                MNHN, collection MAM, n° 2024-118
-                            </li>
-
-                            <li>
-                                <span class="text-body-secondary">Analyse ADN :</span>
-                                COI, 658 pb, 1 240 lectures
-                            </li>
-                        </ul>
-                    </div>
-                </div>
+            </div>
+        </section>
             </div>
 
-            <!-- COLONNE DROITE -->
+            <!-- Colonne droite -->
             <div class="col-lg-8 d-grid gap-3 align-content-start">
 
-                <!-- IDENTIFICATIONS -->
+                <!-- Identifications -->
                 <div class="card">
                     <div class="card-header fw-semibold">
                         Identifications
                     </div>
-
-                    <div class="card-body d-grid gap-3">
-                        <div class="card">
-
-                            <div class="card-header">
-                                <input
-                                    type="search"
-                                    form="nf"
-                                    class="form-control form-control-sm table-filter"
-                                    placeholder="Filtrer..."
-                                    aria-label="Filtrer"
+                    <div class="card-body py-2">
+                        <input
+                            type="search"
+                            form="nf"
+                            class="form-control form-control-sm table-filter"
+                            placeholder="Filtrer..."
+                            aria-label="Filtrer"
+                        >
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table table-hover align-middle mb-0" data-table>
+                            <thead>
+                                <tr>
+                                    <th scope="col">Taxon</th>
+                                    <th scope="col">Date</th>
+                                    <th scope="col">Identifié par</th>
+                                    <th scope="col">Qualificatif</th>
+                                    <th scope="col">Acceptée</th>
+                                    <th scope="col"></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr v-if="!identifications.length">
+                                    <td colspan="6" class="text-center text-body-secondary">
+                                        Aucune identification trouvée
+                                    </td>
+                                </tr>
+                                <tr
+                                    v-for="i in identifications"
+                                    :key="i.identificationID"
                                 >
-                            </div>
-
-                            <div class="table-responsive">
-                                <table class="table table-hover align-middle mb-0" data-table>
-
-                                    <thead>
-                                        <tr>
-                                            <th scope="col">Taxon</th>
-                                            <th scope="col">Date</th>
-                                            <th scope="col">Identifié par</th>
-                                            <th scope="col">Qualificatif</th>
-                                            <th scope="col">Acceptée</th>
-                                            <th scope="col"></th>
-                                        </tr>
-                                    </thead>
-
-                                    <tbody>
-                                        <tr v-if="identifications.length === 0">
-                                            <td colspan="6"
-                                                class="text-center text-body-secondary">
-                                                Aucune identification trouvée
-                                            </td>
-                                        </tr>
-
-                                        <template v-else>
-                                            <tr
-                                                v-for="i in identifications"
-                                                :key="i.identificationID"
-                                            >
-                                                <td>
-                                                    {{ i.taxon?.scientificName || '-' }}
-                                                </td>
-
-                                                <td>
-                                                    {{ formatDate(i.dateIdentified) }}
-                                                </td>
-
-                                                <td>
-                                                    {{ i.agent?.utilisateurId || '-' }}
-                                                </td>
-
-                                                <td>
-                                                    {{ i.identificationQualifier || '-' }}
-                                                </td>
-
-                                                <td>
-                                                    {{ isAccepted(i) ? 'Oui' : 'Non' }}
-                                                </td>
-
-                                                <td>
-                                                    <router-link
-                                                        v-if="i.taxon?.taxonID"
-                                                        class="btn btn-sm btn-outline-primary"
-                                                        :to="`/partage/fiche-taxon/${i.taxon.taxonID}`"
-                                                    >
-                                                        Fiche Taxon
-                                                    </router-link>
-                                                </td>
-                                            </tr>
-                                        </template>
-                                    </tbody>
-
-                                </table>
-                            </div>
-                        </div>
+                                    <td>{{ i.taxon?.scientificName || '-' }}</td>
+                                    <td>{{ formatDate(i.dateIdentified) }}</td>
+                                    <td>{{ i.agent?.utilisateurId || '-' }}</td>
+                                    <td>{{ i.identificationQualifier || '-' }}</td>
+                                    <td>
+                                        {{ i.isAcceptedIdentification === true ? 'Oui' : 'Non' }}
+                                    </td>
+                                    <td>
+                                        <router-link
+                                            v-if="i.taxon?.taxonID"
+                                            class="btn btn-sm btn-outline-primary"
+                                            :to="`/partage/fiche-taxon/${i.taxon.taxonID}`"
+                                        >
+                                            Fiche Taxon
+                                        </router-link>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
                     </div>
                 </div>
 
-                <!-- MESURES -->
+                <!-- Mesures -->
                 <div class="card">
                     <div class="card-header fw-semibold">
                         Mesures
                     </div>
-
-                    <div class="card-body d-grid gap-3">
-                        <div class="card">
-
-                            <div class="card-header">
-                                <input
-                                    type="search"
-                                    form="nf"
-                                    class="form-control form-control-sm table-filter"
-                                    placeholder="Filtrer..."
-                                    aria-label="Filtrer"
+                    <div class="card-body py-2">
+                        <input
+                            type="search"
+                            form="nf"
+                            class="form-control form-control-sm table-filter"
+                            placeholder="Filtrer..."
+                            aria-label="Filtrer"
+                        >
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table table-hover align-middle mb-0" data-table>
+                            <thead>
+                                <tr>
+                                    <th scope="col">Type</th>
+                                    <th scope="col">Valeur</th>
+                                    <th scope="col">Unité</th>
+                                    <th scope="col">Méthode</th>
+                                    <th scope="col">Précision</th>
+                                    <th scope="col">Date</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr v-if="!mesures.length">
+                                    <td colspan="6" class="text-center text-body-secondary">
+                                        Aucune mesure trouvée
+                                    </td>
+                                </tr>
+                                <tr
+                                    v-for="m in mesures"
+                                    :key="m.measurementOrFactID"
                                 >
-                            </div>
-
-                            <div class="table-responsive">
-                                <table class="table table-hover align-middle mb-0" data-table>
-
-                                    <thead>
-                                        <tr>
-                                            <th scope="col">Type</th>
-                                            <th scope="col">Valeur</th>
-                                            <th scope="col">Unité</th>
-                                            <th scope="col">Méthode</th>
-                                            <th scope="col">Précision</th>
-                                            <th scope="col">Date</th>
-                                        </tr>
-                                    </thead>
-
-                                    <!-- <tbody>
-                                        <tr v-if="mesures.length === 0">
-                                            <td colspan="6"
-                                                class="text-center text-body-secondary">
-                                                Aucune mesure trouvée
-                                            </td>
-                                        </tr>
-
-                                        <template v-else>
-                                            <tr
-                                                v-for="mesure in mesures"
-                                                :key="mesure?.measurementType?.measurementType"
-                                            >
-                                                <td>
-                                                    {{ mesure.taxon?.scientificName || '-' }}
-                                                </td>
-
-                                                <td>
-                                                    {{ formatDate(mesure.dateIdentified) }}
-                                                </td>
-
-                                                <td>
-                                                    {{ mesure.agent?.utilisateurId || '-' }}
-                                                </td>
-
-                                                <td>
-                                                    {{ mesure.identificationQualifier || '-' }}
-                                                </td>
-
-                                                <td>
-                                                    {{ isAccepted(i) ? 'Oui' : 'Non' }}
-                                                </td>
-
-                                                <td>
-                                                    <router-link
-                                                        v-if="i.taxon?.taxonID"
-                                                        class="btn btn-sm btn-outline-primary"
-                                                        :to="`/partage/fiche-taxon/${i.taxon.taxonID}`"
-                                                    >
-                                                        Fiche Taxon
-                                                    </router-link>
-                                                </td>
-                                            </tr>
-                                        </template>
-                                    </tbody> -->
-                                    <tbody>
-                                        <tr v-if="mesures.length === 0">
-                                            <td colspan="6"
-                                                class="text-center text-body-secondary">
-                                                Aucune mesure trouvée
-                                            </td>
-                                        </tr>
-                                        <template v-else>
-                                            <tr v-for="m in mesures" :key="m.measurementOrFactID">
-                                                <td>{{ m.measurementType?.measurementType ?? '-' }}</td>
-                                                <td>{{ m.measurementValue ?? '-' }}</td>
-                                                <td>{{ m.measurementUnit?.measurementUnit ?? '-' }}</td>
-                                                <td>{{ m.measurementMethod ?? '—' }}</td>
-                                                <td>{{ m.measurementAccuracy ?? '—' }}</td>
-                                                <td>{{ formatDate(m.measurementDeterminedDate) }}</td>
-                                            </tr>
-                                        </template>
-                                    </tbody>
-
-                                </table>
-                            </div>
-                        </div>
+                                    <td>{{ m.measurementType?.measurementType ?? '-' }}</td>
+                                    <td>{{ m.measurementValue ?? '-' }}</td>
+                                    <td>{{ m.measurementUnit?.measurementUnit ?? '-' }}</td>
+                                    <td>{{ m.measurementMethod ?? '—' }}</td>
+                                    <td>{{ m.measurementAccuracy ?? '—' }}</td>
+                                    <td>{{ formatDate(m.measurementDeterminedDate) }}</td>
+                                </tr>
+                            </tbody>
+                        </table>
                     </div>
                 </div>
 
-                <!-- MÉDIAS -->
+                <!-- Médias -->
                 <div class="card">
-
                     <div class="card-header fw-semibold d-flex justify-content-between align-items-center">
                         <span>Médias</span>
-
-                        <span class="badge bg-secondary">
-                            {{ medias.length }}
-                        </span>
+                        <span class="badge bg-secondary">{{ medias.length }}</span>
                     </div>
-
                     <div class="card-body">
-
-                        <!-- Aucun média -->
                         <div
-                            v-if="medias.length === 0"
+                            v-if="!medias.length"
                             class="text-center text-body-secondary py-4"
                         >
                             <i class="bi bi-images fs-2 d-block mb-2"></i>
                             Aucun média associé à cette observation.
                         </div>
 
-                        <!-- Galerie -->
                         <div v-else class="position-relative">
-
                             <div class="media-gallery">
-
                                 <div
                                     v-for="media in medias.slice(mediaPosition, mediaPosition + 3)"
                                     :key="media.mediaID"
                                     class="media-item"
                                 >
-
-                                    <!-- IMAGE -->
                                     <a
                                         v-if="media.typeMedia === 'IMAGE'"
                                         :href="media.accessURI"
@@ -547,7 +529,6 @@ onMounted(() => {
                                         >
                                     </a>
 
-                                    <!-- VIDÉO -->
                                     <video
                                         v-else-if="media.typeMedia === 'VIDEO'"
                                         :src="media.accessURI"
@@ -555,20 +536,14 @@ onMounted(() => {
                                         class="media-preview"
                                     ></video>
 
-                                    <!-- AUDIO -->
                                     <div
                                         v-else-if="media.typeMedia === 'AUDIO'"
                                         class="media-preview media-file"
                                     >
                                         <i class="bi bi-music-note-beamed fs-1"></i>
-
-                                        <audio
-                                            :src="media.accessURI"
-                                            controls
-                                        ></audio>
+                                        <audio :src="media.accessURI" controls></audio>
                                     </div>
 
-                                    <!-- DOCUMENT -->
                                     <a
                                         v-else
                                         :href="media.accessURI"
@@ -577,84 +552,57 @@ onMounted(() => {
                                         class="media-preview media-file text-decoration-none"
                                     >
                                         <i class="bi bi-file-earmark-text fs-1"></i>
-
                                         <span>Consulter le document</span>
                                     </a>
 
-                                    <!-- LÉGENDES -->
-                                    <div class="media-caption">
-
-                                        <div
-                                            v-if="media.caption"
-                                            class="fw-semibold"
-                                        >
-                                            {{ media.caption }}
-                                        </div>
-
-                                        <!-- <div
-                                            v-if="media.comments"
-                                            class="text-body-secondary small"
-                                        >
-                                            {{ media.comments }}
-                                        </div>
-
-                                        <div
-                                            v-if="media.captureDevice"
-                                            class="text-body-secondary small mt-1"
-                                        >
-                                            <i class="bi bi-camera me-1"></i>
-                                            {{ media.captureDevice }}
-                                        </div> -->
-
+                                    <div
+                                        v-if="media.caption"
+                                        class="media-caption fw-semibold"
+                                    >
+                                        {{ media.caption }}
                                     </div>
-
                                 </div>
-
                             </div>
 
-                            <!-- FLÈCHE GAUCHE -->
-                            <button
-                                v-if="medias.length > 3"
-                                type="button"
-                                class="btn btn-light btn-sm media-arrow media-arrow-left shadow-sm"
-                                @click="previousMedias"
-                                :disabled="mediaPosition === 0"
-                                aria-label="Médias précédents"
-                            >
-                                <i class="bi bi-chevron-left"></i>
-                            </button>
+                            <template v-if="medias.length > 3">
+                                <button
+                                    type="button"
+                                    class="btn btn-light btn-sm media-arrow media-arrow-left shadow-sm"
+                                    :disabled="mediaPosition === 0"
+                                    aria-label="Médias précédents"
+                                    @click="previousMedias"
+                                >
+                                    <i class="bi bi-chevron-left"></i>
+                                </button>
 
-                            <!-- FLÈCHE DROITE -->
-                            <button
-                                v-if="medias.length > 3"
-                                type="button"
-                                class="btn btn-light btn-sm media-arrow media-arrow-right shadow-sm"
-                                @click="nextMedias"
-                                :disabled="mediaPosition >= medias.length - 3"
-                                aria-label="Médias suivants"
-                            >
-                                <i class="bi bi-chevron-right"></i>
-                            </button>
-
+                                <button
+                                    type="button"
+                                    class="btn btn-light btn-sm media-arrow media-arrow-right shadow-sm"
+                                    :disabled="mediaPosition >= medias.length - 3"
+                                    aria-label="Médias suivants"
+                                    @click="nextMedias"
+                                >
+                                    <i class="bi bi-chevron-right"></i>
+                                </button>
+                            </template>
                         </div>
 
-                        <!-- INDICATEUR -->
                         <div
                             v-if="medias.length > 3"
                             class="text-center text-body-secondary small mt-3"
                         >
-                            {{ mediaPosition + 1 }}
-                            –
+                            {{ mediaPosition + 1 }} –
                             {{ Math.min(mediaPosition + 3, medias.length) }}
                             sur {{ medias.length }} médias
                         </div>
-
                     </div>
                 </div>
             </div>
         </div>
 
-        <!-- EXPORTER -->
+        
+
+        <!-- Exporter -->
         <div class="d-flex flex-wrap gap-2">
             <a class="btn btn-primary" href="#" data-demo>
                 Exporter
@@ -665,21 +613,17 @@ onMounted(() => {
 </template>
 
 <style scoped>
-
-/* GALERIE */
 .media-gallery {
     display: flex;
     gap: 12px;
     overflow: hidden;
 }
 
-/* Chaque média */
 .media-item {
     flex: 0 0 calc((100% - 24px) / 3);
     min-width: 0;
 }
 
-/* Aperçu */
 .media-preview {
     display: block;
     width: 100%;
@@ -689,7 +633,6 @@ onMounted(() => {
     background: var(--bs-tertiary-bg);
 }
 
-/* Images */
 .media-preview img {
     width: 100%;
     height: 100%;
@@ -701,7 +644,6 @@ onMounted(() => {
     transform: scale(1.05);
 }
 
-/* Audio et documents */
 .media-file {
     display: flex;
     flex-direction: column;
@@ -714,17 +656,14 @@ onMounted(() => {
 
 .media-file audio {
     width: 100%;
-    max-width: 100%;
 }
 
-/* Légendes */
 .media-caption {
     padding: 8px 2px;
     font-size: .875rem;
     overflow-wrap: anywhere;
 }
 
-/* FLÈCHES */
 .media-arrow {
     position: absolute;
     top: 35%;
@@ -750,11 +689,28 @@ onMounted(() => {
     opacity: .35;
 }
 
-/* MOBILE */
+/* Compléments */
+.accordion-button {
+    font-size: .95rem;
+}
+
+.accordion-button:not(.collapsed) {
+    background-color: var(--bs-tertiary-bg);
+    color: var(--bs-body-color);
+    box-shadow: none;
+}
+
+.accordion-button:focus {
+    box-shadow: none;
+}
+
+.complement-ligne:last-child {
+    border-bottom: 0 !important;
+}
+
 @media (max-width: 576px) {
     .media-item {
         flex: 0 0 calc((100% - 12px) / 2);
     }
 }
-
 </style>

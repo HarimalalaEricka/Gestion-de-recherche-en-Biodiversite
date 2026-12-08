@@ -173,6 +173,7 @@ async function fetchCollaborateurs() {
         utilisateurs.value = map
         collaborators.value = items
         total.value = t
+        console.log(`Chargement des collaborateurs (page ${page.value}) :`, items.length, 'trouvés, total =', t)
     } catch (e) {
         if (id !== requestId) return
         console.error('Erreur chargement des collaborateurs :', e)
