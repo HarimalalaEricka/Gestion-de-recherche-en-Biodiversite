@@ -8,7 +8,7 @@ usePage()
         <div class="card shadow-sm w-100" style="max-width:440px">
             <div class="card-body p-4 d-grid gap-3">
                 <div class="text-center">
-                    <img src="../../assets/img/logo-large.svg" alt="Logo Nexora" width="120" height="84" class="mb-3">
+                    <img src="../../assets/img/logo.svg" alt="Logo Nexora" width="120" height="84" class="mb-3">
                     <div class="fw-bold">Nexora</div>
                 </div>
                 <h1 class="h3 mb-0">Page introuvable</h1>

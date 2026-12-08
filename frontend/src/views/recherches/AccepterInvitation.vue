@@ -4,9 +4,10 @@ import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { usePage } from '../../composables/usePage'
 import { insertItem, getItemById } from '../../services/api'
+import { useAccessError } from '../../composables/useAccessError'
 
 usePage()
-
+const { gererAcces } = useAccessError()
 const route = useRoute()
 const router = useRouter()
 
@@ -51,39 +52,37 @@ async function accepter() {
             router.push('/auth/connexion')
         }, 2500)
 
-    } catch (e) {
+        } catch (e) {
+            const erreur = e.message || ''
 
-        const erreur = e.message || ''
-
-        if (erreur.includes('403')) {
-            error.value = 'Cette invitation ne vous est pas destinée.'
-        } else if (erreur.includes('410')) {
-            error.value = 'Cette invitation est invalide, expirée ou déjà utilisée.'
-        } else if (erreur.includes('409')) {
-            error.value = 'Aucune invitation en attente pour cette recherche.'
-        } else if (erreur.includes('401')) {
-            error.value = 'Vous devez vous connecter pour accepter cette invitation.'
-        } else if (erreur.includes('400')) {
-            error.value = 'Les informations de l’invitation sont invalides.'
-        } else if (erreur.includes('404')) {
-            error.value = 'Invitation ou recherche introuvable.'
-        } else {
-            error.value = 'Impossible de traiter votre invitation. Veuillez réessayer.'
+            if (erreur.includes('403')) {
+                if (gererAcces(e)) return
+                error.value = 'Cette invitation ne vous est pas destinée.'
+            } else if (erreur.includes('410')) {
+                error.value = 'Cette invitation est invalide, expirée ou déjà utilisée.'
+            } else if (erreur.includes('409')) {
+                error.value = 'Aucune invitation en attente pour cette recherche.'
+            } else if (erreur.includes('401')) {
+                error.value = 'Vous devez vous connecter pour accepter cette invitation.'
+            } else if (erreur.includes('400')) {
+                error.value = 'Les informations de l’invitation sont invalides.'
+            } else if (erreur.includes('404')) {
+                error.value = 'Invitation ou recherche introuvable.'
+            } else {
+                error.value = 'Impossible de traiter votre invitation. Veuillez réessayer.'
+            }
+        } finally {
+            loading.value = false
         }
-    } finally {
-        loading.value = false
-    }
 }
 
-async function getRecherche()
-{
-    if( rechercheId.value == null || rechercheId.value <= 0 )
-    {
-        error.value = 'Lien invalide : les informations de l’invitation sont manquantes.'
-        return
+async function getRecherche() {
+    try {
+        recherche.value = await getItemById('recherches', rechercheId.value)
+    } catch (e) {
+        // La personne invitée n'est pas encore membre : on ne la redirige pas
+        console.error('Chargement de la recherche :', e)
     }
-    recherche.value  = await getItemById(`recherches/${rechercheId.value}`)
-    return recherche.value
 }
 
 function refuser() {
