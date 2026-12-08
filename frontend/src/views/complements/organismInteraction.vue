@@ -4,7 +4,8 @@ import { ref, computed, watch, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { insertItem, getItems, getItemById } from '../../services/api'
 import SearchSelect from '../../components/SearchSelect.vue'
-
+import { useAccessError } from '../../composables/useAccessError'
+const { gererAcces } = useAccessError()
 usePage()
 const route = useRoute()
 
@@ -265,6 +266,7 @@ onMounted(async () => {
         await Promise.all([chargerLignes(), chargerTypes(), chargerCibles()])
     }
     catch (err) {
+        if (gererAcces(err)) return
         error.value = 'Erreur lors du chargement : ' + err.message
     }
 })

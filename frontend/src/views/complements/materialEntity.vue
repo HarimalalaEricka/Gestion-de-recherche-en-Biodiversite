@@ -4,10 +4,10 @@ import { ref, computed, watch, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { insertItem, getItems, getItemById } from '../../services/api'
 import SearchSelect from '../../components/SearchSelect.vue'
-
+import { useAccessError } from '../../composables/useAccessError'
 usePage()
 const route = useRoute()
-
+const { gererAcces } = useAccessError()
 const idOccurrence = Number(route.params.idOccurrence)
 const idEvent = ref(0)
 const idDataset = ref(0)
@@ -64,6 +64,7 @@ async function chargerLignes() {
         total.value = totalServeur ?? 0
     }
     catch (err) {
+        if (gererAcces(e)) return
         if (requestId !== lignesRequestId) return
         lignes.value = []
         total.value = 0
@@ -293,6 +294,7 @@ async function enregistrer() {
 onMounted(async () => {
     // Chargements indépendants : une erreur de l'un ne bloque pas les autres
     chargerOccurrence().catch(err => {
+        if (gererAcces(err)) return
         error.value = 'Erreur lors du chargement de l\'occurrence : ' + err.message
     })
     chargerLignes()

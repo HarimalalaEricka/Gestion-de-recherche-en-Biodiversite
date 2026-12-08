@@ -41,6 +41,14 @@ const perPage = ref(5)
 
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / perPage.value)))
 
+const options = [
+  { route: 'geological-context', icon: 'bi-layers', titre: 'Contexte géologique', texte: 'Pour les fossiles' },
+  { route: 'organism-interaction', icon: 'bi-arrow-left-right', titre: 'Interactions', texte: 'Entre organismes' },
+  { route: 'material-entity', icon: 'bi-box-seam', titre: 'Matériel / collection', texte: 'Spécimens et préparations' },
+  { route: 'nucleotide-analysis', icon: 'bi-eyedropper', titre: 'Analyse ADN', texte: 'Séquences et lectures' },
+  { route: 'biblio-ressources', icon: 'bi-journal-text', titre: 'Bibliographie', texte: 'Références et ressources' }
+]
+
 let mesuresRequestId = 0
 const occurrence = ref(null)
 async function fetchOccurrence() {
@@ -568,22 +576,24 @@ onMounted(() => {
 
       <div class="card">
         <div class="card-header fw-semibold">Options avancées</div>
-        <div class="card-body d-grid gap-3">
-          <router-link :to="`/complements/geological-context/${idOccurrence}`">
-            ▸ Contexte géologique (fossiles)
-          </router-link>
-          <router-link :to="`/complements/organism-interaction/${idOccurrence}`">
-            ▸ Interactions entre organismes
-          </router-link>
-          <router-link :to="`/complements/material-entity/${idOccurrence}`">
-            ▸ Matériel / collection
-          </router-link>
-          <router-link :to="`/complements/nucleotide-analysis/${idOccurrence}`">
-            ▸ Analyse ADN
-          </router-link>
-          <router-link :to="`/complements/biblio-ressources/${idOccurrence}`">
-            ▸ Bibliographie et ressources
-          </router-link>
+        <div class="card-body">
+          <div class="row row-cols-1 row-cols-md-2 row-cols-xl-3 g-3">
+            <div v-for="o in options" :key="o.route" class="col">
+              <router-link
+                :to="`/complements/${o.route}/${idOccurrence}`"
+                class="option-tile d-flex align-items-center gap-3 h-100 p-3 border rounded-3 text-decoration-none text-body"
+              >
+                <span class="option-icon d-flex align-items-center justify-content-center rounded-3 fs-4">
+                  <i class="bi" :class="o.icon" aria-hidden="true"></i>
+                </span>
+                <span class="flex-grow-1">
+                  <span class="d-block fw-semibold">{{ o.titre }}</span>
+                  <small class="text-body-secondary">{{ o.texte }}</small>
+                </span>
+                <i class="bi bi-chevron-right text-body-secondary" aria-hidden="true"></i>
+              </router-link>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -597,3 +607,19 @@ onMounted(() => {
 
   </main>
 </template>
+
+<style scoped>
+.option-tile { transition: border-color .15s, background-color .15s; }
+.option-tile:hover,
+.option-tile:focus-visible {
+  border-color: #2E7D5B !important;
+  background-color: rgba(46, 125, 91, .08);
+}
+.option-icon {
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+  color: #2E7D5B;
+  background-color: rgba(46, 125, 91, .12);
+}
+</style>

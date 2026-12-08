@@ -52,6 +52,7 @@ async function fetchOccurrence() {
             'occurrences',
             idOccurrence
         )
+        console.log('occurrence =', occurrence.value)
     } catch (e) {
         if (gererAcces(e)) return
         console.error(
@@ -163,7 +164,7 @@ onMounted(() => {
         <!-- EN-TÊTE -->
         <div>
             <h1 class="h3 mb-0">
-                Propithecus verreauxi
+                {{ occurrence?.organism?.organismName}}
             </h1>
 
             <p class="text-body-secondary mb-0">

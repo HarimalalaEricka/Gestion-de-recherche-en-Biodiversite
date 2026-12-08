@@ -722,7 +722,7 @@ onMounted(() => {
 
                   <router-link
                     class="small"
-                    :to="`/partage/fiche-d-un-taxon/${t.taxonID}`"
+                    :to="`/partage/fiche-taxon/${t.taxonID}`"
                     target="_blank"
                     @click.stop
                   >
@@ -816,7 +816,7 @@ onMounted(() => {
 
             <router-link
               v-else
-              :to="`/partage/fiche-d-un-taxon/${taxonSelected.taxonID}`"
+              :to="`/partage/fiche-taxon/${taxonSelected.taxonID}`"
               target="_blank"
             >
               Voir la fiche ↗

@@ -3,9 +3,11 @@ import { usePage } from '../../composables/usePage'
 import { ref, computed, watch, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { insertItem, getItems, getItemById } from '../../services/api'
+import { useAccessError } from '../../composables/useAccessError'
 
 usePage()
 const route = useRoute()
+const { gererAcces } = useAccessError()
 
 const idOccurrence = Number(route.params.idOccurrence)
 const idEvent = ref(0)
@@ -173,6 +175,7 @@ async function enregistrer() {
 onMounted(async () => {
     // Les deux chargements sont indépendants : une erreur de l'un ne bloque pas l'autre
     chargerOccurrence().catch(err => {
+        if (gererAcces(err)) return
         error.value = 'Erreur lors du chargement de l\'occurrence : ' + err.message
     })
     await chargerLignes()
