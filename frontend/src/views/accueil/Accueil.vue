@@ -12,31 +12,92 @@ usePage();
 const totalRecherches = ref(0);
 const totalDatasets = ref(0);
 const statsLoading = ref(false);
+const totalOccurrences = ref(0);
 
 async function fetchStats() {
   statsLoading.value = true;
 
   try {
-    // On ne demande qu'un élément : seul le total nous intéresse
-    const [recherchesRes, datasetsRes] = await Promise.all([
+    // 1. Récupérer l'utilisateur connecté
+    const storedUser = JSON.parse(
+      localStorage.getItem("userConnected")
+    );
+
+    const utilisateurID = storedUser?.data?.utilisateurID;
+
+    console.log("UTILISATEUR ID :", utilisateurID);
+
+    if (utilisateurID == null) {
+      throw new Error("Utilisateur connecté introuvable");
+    }
+
+    // 2. Récupérer les statistiques et les données nécessaires
+    const [
+      recherchesRes,
+      datasetsRes,
+      agentRecherchesRes,
+      occurrencesRes
+    ] = await Promise.all([
       getItems("recherches/mes-recherches", {}, { page: 1, perPage: 1 }),
       getItems("datasets", { deleted: false }, { page: 1, perPage: 1 }),
+      getItems("agent-recherches", {}, { page: 1, perPage: 100 }),
+      getItems("occurrences", {}, { page: 1, perPage: 100 })
     ]);
 
-    totalRecherches.value = recherchesRes.total ?? 0;
-    totalDatasets.value = datasetsRes.total ?? 0;
+    // 3. Nombre de recherches et de datasets
+    totalRecherches.value =
+      recherchesRes.total ?? recherchesRes.totalElements ?? 0;
+
+    totalDatasets.value =
+      datasetsRes.total ?? datasetsRes.totalElements ?? 0;
+
+    // 4. Récupérer les agents de l'utilisateur connecté
+    const collaborations =
+      agentRecherchesRes.items ?? agentRecherchesRes.content ?? [];
+
+    const mesAgents = collaborations.filter(
+      ar =>
+        Number(ar.agent?.utilisateurId) === Number(utilisateurID) &&
+        ar.statut === "ACCEPTEE"
+    );
+
+    const agentIDs = mesAgents
+      .map(ar => ar.agent?.agentID)
+      .filter(id => id != null);
+
+    console.log("MES AGENTS :", mesAgents);
+    console.log("MES AGENT IDs :", agentIDs);
+
+    // 5. Récupérer les occurrences
+    const occurrences =
+      occurrencesRes.items ?? occurrencesRes.content ?? [];
+
+    console.log(
+      "AGENTS DES OCCURRENCES :",
+      occurrences.map(o => o.event?.dataset?.agent?.agentID)
+    );
+
+    // 6. Compter les occurrences des agents de l'utilisateur
+    totalOccurrences.value = occurrences.filter(occurrence =>
+      agentIDs.includes(occurrence.event?.dataset?.agent?.agentID)
+    ).length;
+
+    console.log("TOTAL OCCURRENCES :", totalOccurrences.value);
 
   } catch (e) {
-    console.error("Erreur lors de la récupération des statistiques :", e);
+    console.error(
+      "Erreur lors de la récupération des statistiques :",
+      e
+    );
 
     totalRecherches.value = 0;
     totalDatasets.value = 0;
+    totalOccurrences.value = 0;
 
   } finally {
     statsLoading.value = false;
   }
 }
-
 /* ------------------------------------------------------------------ */
 /* Liste des recherches (pagination + filtre par statut)               */
 /* ------------------------------------------------------------------ */
@@ -308,7 +369,7 @@ onMounted(() => {
       <div class="col">
         <div class="card">
           <div class="card-body">
-            <div class="fs-3 fw-semibold">5</div>
+            <div class="fs-3 fw-semibold">{{ statsLoading ? "..." : totalOccurrences }}  </div>
             <div class="text-body-secondary">Observations</div>
           </div>
         </div>

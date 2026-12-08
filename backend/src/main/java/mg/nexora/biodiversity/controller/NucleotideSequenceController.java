@@ -1,11 +1,15 @@
 package mg.nexora.biodiversity.controller;
 
 import java.util.List;
+import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import mg.nexora.biodiversity.model.NucleotideSequence;
 import mg.nexora.biodiversity.service.NucleotideSequenceService;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.security.core.Authentication;
 
 @RestController
 @RequestMapping("/api/nucleotide-sequences")
@@ -17,8 +21,8 @@ public class NucleotideSequenceController {
     }
 
     @GetMapping
-    public List<NucleotideSequence> findAll() {
-        return service.findAll();
+    public Page<NucleotideSequence> findAll(@RequestParam Map<String, String> params, Pageable pageable) {
+        return service.findAll(params, pageable);
     }
 
     @GetMapping("/{id}")

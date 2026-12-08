@@ -1,11 +1,15 @@
 package mg.nexora.biodiversity.controller;
 
 import java.util.List;
+import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import mg.nexora.biodiversity.model.Pays;
 import mg.nexora.biodiversity.service.PaysService;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 
 @RestController
 @RequestMapping("/api/pays")
@@ -17,8 +21,8 @@ public class PaysController {
     }
 
     @GetMapping
-    public List<Pays> findAll() {
-        return service.findAll();
+    public Page<Pays> findAll(@RequestParam Map<String, String> params, Pageable pageable) {
+        return service.findAll(params, pageable);
     }
 
     @GetMapping("/{id}")
@@ -29,12 +33,14 @@ public class PaysController {
     }
 
     @PostMapping
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<Pays> create(@RequestBody Pays entity) {
         Pays saved = service.save(entity);
         return ResponseEntity.status(HttpStatus.CREATED).body(saved);
     }
 
     @PutMapping("/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<Pays> update(@PathVariable Integer id, @RequestBody Pays entity) {
         if (service.findById(id).isEmpty()) {
             return ResponseEntity.notFound().build();
@@ -45,6 +51,7 @@ public class PaysController {
     }
 
     @PatchMapping("/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<Pays> partialUpdate(@PathVariable Integer id, @RequestBody Pays entity) {
         return service.partialUpdate(id, entity)
                 .map(ResponseEntity::ok)
@@ -52,6 +59,7 @@ public class PaysController {
     }
 
     @DeleteMapping("/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<Void> delete(@PathVariable Integer id) {
         if (service.findById(id).isEmpty()) {
             return ResponseEntity.notFound().build();

@@ -1,96 +1,677 @@
 <script setup>
 import { usePage } from '../../composables/usePage'
+import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { useRoute } from 'vue-router'
+import { insertItem, getItems, getItemById } from '../../services/api'
+import { useAccessError } from '../../composables/useAccessError'
+
 usePage()
+
+const route = useRoute()
+const idDataset = Number(route.params.idDataset)
+const datasetValide = Number.isInteger(idDataset) && idDataset > 0
+const { gererAcces } = useAccessError()
+
+/* ---------- Utilitaires ---------- */
+const formatDate = (d) => (d ? new Date(d).toLocaleDateString('fr-FR') : '-')
+
+function debounce(fn, delay = 300) {
+  let timer
+  return (...args) => {
+    clearTimeout(timer)
+    timer = setTimeout(() => fn(...args), delay)
+  }
+}
+
+function parseCoord(v) {
+  const s = String(v ?? '').trim().replace(',', '.')
+  return s === '' ? null : Number(s)
+}
+
+/* ---------- Liste des événements ---------- */
+const evenements = ref([])
+const evTotal = ref(0)
+const evLoading = ref(false)
+const evPage = ref(1)
+const evPerPage = ref(10)
+const evTotalPages = computed(() => Math.max(1, Math.ceil(evTotal.value / evPerPage.value)))
+let evRequestId = 0
+
+async function fetchEvenements() {
+  const requestId = ++evRequestId
+  evLoading.value = true
+  try {
+    const { items, total } = await getItems(
+      'events',
+      { 'dataset.datasetID': idDataset },
+      { page: evPage.value, perPage: evPerPage.value, sort: 'eventID,desc' }
+    )
+    if (requestId !== evRequestId) return
+    // Page devenue vide : reculer d'une page
+    if (items.length === 0 && evPage.value > 1) {
+      evPage.value--
+      return
+    }
+    evenements.value = items
+    evTotal.value = total ?? 0
+  } catch (e) {
+    if (requestId !== evRequestId) return
+    console.error('Erreur chargement des événements :', e)
+    evenements.value = []
+    evTotal.value = 0
+  } finally {
+    if (requestId === evRequestId) evLoading.value = false
+  }
+}
+
+watch(evPerPage, () => {
+  if (evPage.value !== 1) evPage.value = 1
+  else fetchEvenements()
+})
+watch(evPage, fetchEvenements)
+
+/* ---------- Formulaire ---------- */
+const showForm = ref(false)
+const formRef = ref(null)
+const saving = ref(false)
+const error = ref('')
+const success = ref('')
+const pays = ref([])
+const provinces = ref([])
+const dateEvenement = ref('')
+const paysSelected = ref(null)
+const provinceSelected = ref(null)
+const commune = ref('')
+const localite = ref('')
+const latitude = ref('')
+const longitude = ref('')
+
+/* ---------- Protocole ---------- */
+const protocolInput = ref('')
+const protocolSelected = ref(null)
+const protocolResults = ref([])
+const protocolOpen = ref(false)
+const protocolLoading = ref(false)
+const protocolActive = ref(-1)
+let protocolRequestId = 0
+
+async function searchProtocols() {
+  const requestId = ++protocolRequestId
+  protocolLoading.value = true
+  try {
+    const q = protocolInput.value.trim()
+    const { items } = await getItems('protocols', q ? { protocolName: q } : {}, {
+      page: 1, perPage: 4, sort: 'protocolName,asc'
+    })
+    if (requestId !== protocolRequestId) return
+    protocolResults.value = items
+    protocolActive.value = items.length ? 0 : -1
+  } catch (e) {
+    if (requestId !== protocolRequestId) return
+    console.error('Erreur recherche des protocoles :', e)
+    protocolResults.value = []
+    protocolActive.value = -1
+  } finally {
+    if (requestId === protocolRequestId) protocolLoading.value = false
+  }
+}
+
+const searchProtocolsDebounced = debounce(searchProtocols)
+
+function onProtocolInput() {
+  protocolSelected.value = null
+  protocolOpen.value = true
+  searchProtocolsDebounced()
+}
+
+function onProtocolFocus() {
+  protocolOpen.value = true
+  searchProtocols()
+}
+
+function chooseProtocol(p) {
+  protocolSelected.value = p.protocolID
+  protocolInput.value = p.protocolName
+  protocolOpen.value = false
+}
+
+function clearProtocol() {
+  protocolSelected.value = null
+  protocolInput.value = ''
+  protocolResults.value = []
+  protocolOpen.value = false
+}
+
+function onProtocolKeydown(e) {
+  if (!protocolOpen.value) {
+    if (e.key === 'ArrowDown') onProtocolFocus()
+    return
+  }
+  const n = Math.max(protocolResults.value.length, 1)
+  if (e.key === 'ArrowDown') {
+    e.preventDefault()
+    protocolActive.value = (protocolActive.value + 1) % n
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault()
+    protocolActive.value = (protocolActive.value - 1 + n) % n
+  } else if (e.key === 'Enter') {
+    e.preventDefault()
+    const p = protocolResults.value[protocolActive.value]
+    if (p) chooseProtocol(p)
+  } else if (e.key === 'Escape') {
+    protocolOpen.value = false
+  }
+}
+
+/* ---------- Pays / provinces ---------- */
+const provincesFiltrees = computed(() =>
+  provinces.value.filter((pr) => !paysSelected.value || pr.pays?.paysID === paysSelected.value)
+)
+watch(paysSelected, () => { provinceSelected.value = null })
+
+/* ---------- Lieu existant ---------- */
+const locationSelected = ref(null)
+const locationOriginal = ref(null)
+const locationInput = ref('')
+const locationResults = ref([])
+const locationOpen = ref(false)
+const locationLoading = ref(false)
+const showLocationSearch = ref(false)
+let locationRequestId = 0
+
+const provinceById = computed(() => new Map(provinces.value.map((p) => [p.provinceID, p])))
+
+function locationPlace(l) {
+  const prov = provinceById.value.get(l.province?.provinceID) ?? l.province
+  const paysName =
+    pays.value.find((x) => x.paysID === prov?.pays?.paysID)?.pays ?? prov?.pays?.pays
+  return [prov?.province, paysName].filter(Boolean).join(', ')
+}
+
+function locationCoords(l) {
+  const { decimalLatitude: lat, decimalLongitude: lng } = l
+  return lat != null && lng != null ? `${lat}, ${lng}` : 'Sans coordonnées'
+}
+
+async function searchLocations() {
+  const requestId = ++locationRequestId
+  locationLoading.value = true
+  try {
+    const q = locationInput.value.trim()
+    const opts = { page: 1, perPage: 8, sort: 'locality,asc' }
+    const [byLocality, byMunicipality] = await Promise.all([
+      getItems('locations', q ? { locality: q } : {}, opts),
+      q ? getItems('locations', { municipality: q }, opts) : { items: [] }
+    ])
+    if (requestId !== locationRequestId) return
+    const unique = new Map(
+      [...byLocality.items, ...byMunicipality.items].map((l) => [l.locationID, l])
+    )
+    locationResults.value = [...unique.values()].slice(0, 10)
+  } catch (e) {
+    if (requestId !== locationRequestId) return
+    console.error('Erreur recherche des lieux :', e)
+    locationResults.value = []
+  } finally {
+    if (requestId === locationRequestId) locationLoading.value = false
+  }
+}
+
+const searchLocationsDebounced = debounce(searchLocations)
+
+function openLocationSearch() {
+  showLocationSearch.value = true
+  locationOpen.value = true
+  searchLocations()
+}
+
+function cancelLocationSearch() {
+  showLocationSearch.value = false
+  locationOpen.value = false
+  locationInput.value = ''
+  locationResults.value = []
+  locationRequestId++ // ignore les réponses en cours
+  locationLoading.value = false
+}
+
+function onLocationInput() {
+  locationOpen.value = true
+  searchLocationsDebounced()
+}
+
+async function chooseLocation(l) {
+  cancelLocationSearch()
+  const provinceID = l.province?.provinceID ?? null
+  const prov = provinceById.value.get(provinceID)
+
+  locationSelected.value = l.locationID
+  locationOriginal.value = {
+    commune: l.municipality ?? '',
+    localite: l.locality ?? '',
+    lat: l.decimalLatitude ?? null,
+    lng: l.decimalLongitude ?? null,
+    provinceID
+  }
+  commune.value = l.municipality ?? ''
+  localite.value = l.locality ?? ''
+  latitude.value = l.decimalLatitude ?? ''
+  longitude.value = l.decimalLongitude ?? ''
+  paysSelected.value = prov?.pays?.paysID ?? null
+  await nextTick() // le watch(paysSelected) remet la province à null
+  provinceSelected.value = provinceID
+}
+
+function detachLocation() {
+  locationSelected.value = null
+  locationOriginal.value = null
+}
+
+const locationModified = computed(() => {
+  const o = locationOriginal.value
+  if (!locationSelected.value || !o) return false
+  const t = (s) => String(s ?? '').trim()
+  return (
+    t(commune.value) !== t(o.commune) ||
+    t(localite.value) !== t(o.localite) ||
+    parseCoord(latitude.value) !== o.lat ||
+    parseCoord(longitude.value) !== o.lng ||
+    (provinceSelected.value ?? null) !== o.provinceID
+  )
+})
+
+/* ---------- Ma position ---------- */
+const geoLoading = ref(false)
+const geoError = ref('')
+let geoErrorTimer = null
+
+function useMyPosition() {
+  clearTimeout(geoErrorTimer)
+  geoError.value = ''
+  if (!navigator.geolocation) {
+    geoError.value = 'Géolocalisation non supportée'
+    return
+  }
+  geoLoading.value = true
+
+  const onSuccess = ({ coords }) => {
+    clearTimeout(geoErrorTimer)
+    geoError.value = ''
+    latitude.value = coords.latitude.toFixed(6)
+    longitude.value = coords.longitude.toFixed(6)
+    geoLoading.value = false
+  }
+
+  const onFail = (e) => {
+    console.warn('Géolocalisation :', e.code, e.message)
+    clearTimeout(geoErrorTimer)
+    geoErrorTimer = setTimeout(() => {
+      geoError.value =
+        e.code === 1 ? 'Autorisation de localisation refusée'
+        : e.code === 2 ? 'Position indisponible'
+        : 'Délai dépassé, réessayez'
+      geoLoading.value = false
+    }, 1500)
+  }
+
+  navigator.geolocation.getCurrentPosition(
+    onSuccess,
+    (e) => {
+      if (e.code === 1) return onFail(e)
+      navigator.geolocation.getCurrentPosition(onSuccess, onFail, {
+        enableHighAccuracy: false, timeout: 10000, maximumAge: 60000
+      })
+    },
+    { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+  )
+}
+
+onBeforeUnmount(() => clearTimeout(geoErrorTimer))
+
+/* ---------- Ouverture / fermeture ---------- */
+function ouvrirFormulaire() {
+  error.value = ''
+  success.value = ''
+  showForm.value = true
+}
+
+function resetForm() {
+  dateEvenement.value = ''
+  commune.value = ''
+  localite.value = ''
+  latitude.value = ''
+  longitude.value = ''
+  geoError.value = ''
+  clearProtocol()
+  detachLocation()
+  cancelLocationSearch()
+  formRef.value?.classList.remove('was-validated')
+}
+
+function fermerFormulaire() {
+  showForm.value = false
+  resetForm()
+}
+
+/* ---------- Soumission ---------- */
+async function enregistrer() {
+  error.value = ''
+  success.value = ''
+  if (!formRef.value.checkValidity()) {
+    formRef.value.classList.add('was-validated')
+    return
+  }
+  if (protocolInput.value.trim() && !protocolSelected.value) {
+    error.value = 'Choisissez un protocole dans la liste, ou videz le champ.'
+    return
+  }
+  const lat = parseCoord(latitude.value)
+  const lng = parseCoord(longitude.value)
+  if (Number.isNaN(lat) || Number.isNaN(lng)) {
+    error.value = 'Latitude ou longitude invalide'
+    return
+  }
+
+  saving.value = true
+  try {
+    const reuse = locationSelected.value && !locationModified.value
+    const locationID = reuse
+      ? locationSelected.value
+      : (
+          await insertItem('locations', {
+            municipality: commune.value,
+            locality: localite.value,
+            decimalLatitude: lat,
+            decimalLongitude: lng,
+            province: provinceSelected.value ? { provinceID: provinceSelected.value } : null
+          })
+        ).locationID
+
+    await insertItem('events', {
+      eventDate: `${dateEvenement.value}T00:00:00`,
+      dataset: { datasetID: idDataset },
+      location: { locationID },
+      protocol: protocolSelected.value ? { protocolID: protocolSelected.value } : null
+    })
+
+    success.value = 'Événement enregistré.'
+    resetForm()
+    if (evPage.value !== 1) evPage.value = 1
+    else fetchEvenements()
+  } catch (e) {
+    console.error('Erreur enregistrement du contexte :', e)
+    error.value = "Erreur lors de l'enregistrement de l'événement"
+  } finally {
+    saving.value = false
+  }
+}
+
+/* ---------- Chargement initial ---------- */
+const TOUT = { page: 1, perPage: 1000 }
+
+async function loadLocation() {
+  try {
+    const [paysRes, provincesRes] = await Promise.all([
+      getItems('pays', {}, TOUT),
+      getItems('provinces', {}, TOUT)
+    ])
+    pays.value = paysRes.items
+    provinces.value = provincesRes.items
+  } catch (e) {
+    console.error('Erreur chargement des lieux :', e)
+  }
+}
+
+const acces = ref('chargement')
+
+async function chargerPage() {
+  if (!datasetValide) return
+  try {
+    await getItemById('datasets', idDataset)
+  } catch (e) {
+        if (gererAcces(e)) return
+    console.error('Accès au dataset :', e)
+    const status = e.response?.status ?? e.status
+    acces.value = status === 404 ? 'refuse' : 'erreur'
+    return
+  }
+  acces.value = 'ok'
+  loadLocation()
+  fetchEvenements()
+}
+
+onMounted(chargerPage)
 </script>
 
 <template>
   <main id="content" class="p-4 d-grid gap-4 align-content-start">
-        <nav class="page-breadcrumb breadcrumb" aria-label="Fil d'Ariane">
-            <ol class="breadcrumb mb-0">
-            <li class="breadcrumb-item"><router-link to="/accueil">Accueil</router-link></li>
-            <li class="breadcrumb-item"><router-link to="/saisie/saisie-contexte">Saisie</router-link></li>
-            <li class="breadcrumb-item active" aria-current="page"><router-link to="/saisie/saisie-contexte">Saisie : contexte</router-link></li>
-        </ol>
-        </nav>
-        <form class="needs-validation d-grid gap-4" novalidate><small class="text-body-secondary text-end"
-                data-autosave></small>
-            <h1 class="h3 mb-0">Nouvelle observation</h1>
-            <ul class="nav nav-tabs">
-                <li class="nav-item"><router-link class="nav-link active" to="/saisie/saisie-contexte">1 Contexte</router-link>
-                </li>
-                <li class="nav-item"><router-link class="nav-link" to="/saisie/saisie-observations">2 Observations</router-link>
-                </li>
-                <li class="nav-item"><router-link class="nav-link" to="/saisie/saisie-identification">3
-                        Identification</router-link></li>
-                <li class="nav-item"><router-link class="nav-link" to="/saisie/saisie-complements">4 Compléments</router-link>
-                </li>
-            </ul>
-            <div class="card">
-                <div class="card-header fw-semibold">Événement</div>
-                <div class="card-body d-grid gap-3">
-                    <div class="row g-3">
-                        <div class="col-md"><label class="form-label" for="f1">Dataset<span class="text-danger">
-                                    *</span></label><select class="form-select" id="f1" name="dataset" required>
-                                <option>Mammifères</option>
-                                <option>Reptiles</option>
-                                <option>Ovipares</option>
-                            </select></div>
-                        <div class="col-md"><label class="form-label" for="f2">Date de l&#x27;événement<span
-                                    class="text-danger"> *</span></label><input class="form-control" type="text" id="f2"
-                                name="date-de-l-evenement" value="12/09/2026" required></div>
-                        <div class="col-md"><label class="form-label" for="f3">Protocole</label><select
-                                class="form-select" id="f3" name="protocole">
-                                <option>Transect linéaire</option>
-                                <option>Point d&#x27;écoute</option>
-                                <option>Piège photographique</option>
-                            </select></div>
-                    </div>
-                    <div class="row g-3">
-                        <div class="col-md"><label class="form-label" for="f4">Méthode
-                                d&#x27;échantillonnage</label><input class="form-control" type="text" id="f4"
-                                name="methode-d-echantillonnage" value="Transect linéaire"></div>
-                    </div>
-                </div>
+    <nav class="page-breadcrumb breadcrumb" aria-label="Fil d'Ariane">
+      <ol class="breadcrumb mb-0">
+        <li class="breadcrumb-item"><router-link to="/accueil">Accueil</router-link></li>
+        <li class="breadcrumb-item"><router-link to="/saisie/saisie-contexte">Saisie</router-link></li>
+        <li class="breadcrumb-item active" aria-current="page">Saisie : contexte</li>
+      </ol>
+    </nav>
+
+    <h1 class="h3 mb-0">Nouvelle observation</h1>
+
+    <ul class="nav nav-tabs">
+      <li class="nav-item">
+        <router-link class="nav-link active" :to="`/saisie/saisie-contexte/${idDataset}`">1 Contexte</router-link>
+      </li>
+      <li v-for="t in ['2 Observations', '3 Identification', '4 Compléments']" :key="t" class="nav-item">
+        <span class="nav-link disabled" aria-disabled="true">{{ t }}</span>
+      </li>
+    </ul>
+
+    <div v-if="!datasetValide" class="alert alert-warning mb-0" role="alert">
+      Aucun dataset sélectionné. Choisissez d'abord un dataset pour saisir des événements.
+    </div>
+    <div v-else-if="acces === 'chargement'" class="text-body-secondary">Chargement...</div>
+    <div v-else-if="acces === 'refuse'" class="alert alert-danger mb-0" role="alert">
+      Dataset introuvable.
+    </div>
+    <div v-else-if="acces === 'erreur'" class="alert alert-danger mb-0" role="alert">
+      Impossible de charger le dataset. Réessayez.
+    </div>
+
+    <template v-else>
+      <!-- Liste -->
+      <div class="card">
+        <div class="card-header fw-semibold">Une ligne = un événement enregistré</div>
+        <div class="card-body d-grid gap-3">
+          <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+              <thead>
+                <tr>
+                  <th scope="col">Date</th>
+                  <th scope="col">Commune</th>
+                  <th scope="col">Localité</th>
+                  <th scope="col">Protocole</th>
+                  <th scope="col"></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-if="evLoading">
+                  <td colspan="5" class="text-center text-body-secondary">Chargement...</td>
+                </tr>
+                <tr v-else-if="evenements.length === 0">
+                  <td colspan="5" class="text-center text-body-secondary">Aucun événement pour ce dataset.</td>
+                </tr>
+                <template v-else>
+                  <tr v-for="ev in evenements" :key="ev.eventID">
+                    <td>{{ formatDate(ev.eventDate) }}</td>
+                    <td>{{ ev.location?.municipality || '-' }}</td>
+                    <td>{{ ev.location?.locality || '-' }}</td>
+                    <td>{{ ev.protocol?.protocolName || '-' }}</td>
+                    <td class="text-nowrap">
+                      <router-link class="btn btn-sm btn-outline-primary" :to="`/saisie/saisie-observations/${ev.eventID}`">
+                        Observations
+                      </router-link>
+                    </td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <small class="text-body-secondary">{{ evTotal }} événement(s)</small>
+            <div class="d-flex align-items-center gap-2">
+              <select class="form-select form-select-sm w-auto" v-model.number="evPerPage" aria-label="Événements par page">
+                <option v-for="n in [5, 10, 20]" :key="n" :value="n">{{ n }}</option>
+              </select>
+              <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="evPage <= 1 || evLoading" @click="evPage--">Précédent</button>
+              <span class="small">Page {{ evPage }} / {{ evTotalPages }}</span>
+              <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="evPage >= evTotalPages || evLoading" @click="evPage++">Suivant</button>
             </div>
-            <div class="card">
-                <div class="card-header fw-semibold">Lieu</div>
-                <div class="card-body d-grid gap-3">
-                    <div class="d-flex flex-wrap gap-2"><a class="btn btn-outline-secondary" href="#" data-demo>Choisir
-                            un lieu existant</a></div>
-                    <div class="row g-3">
-                        <div class="col-md"><label class="form-label" for="f5">Pays</label><select class="form-select"
-                                id="f5" name="pays">
-                                <option>Madagascar</option>
-                            </select></div>
-                        <div class="col-md"><label class="form-label" for="f6">Province<span class="text-danger">
-                                    *</span></label><select class="form-select" id="f6" name="province" required>
-                                <option>Alaotra-Mangoro</option>
-                                <option>Atsimo-Andrefana</option>
-                                <option>Boeny</option>
-                                <option>Vakinankaratra</option>
-                            </select></div>
-                        <div class="col-md"><label class="form-label" for="f7">Commune<span class="text-danger">
-                                    *</span></label><input class="form-control" type="text" id="f7" name="commune"
-                                value="Andasibe" required></div>
-                    </div>
-                    <div class="row g-3">
-                        <div class="col-md"><label class="form-label" for="f8">Localité</label><input
-                                class="form-control" type="text" id="f8" name="localite" value="Piste de Mantadia">
-                        </div>
-                        <div class="col-md"><label class="form-label" for="f9">Latitude</label><input
-                                class="form-control" type="text" id="f9" name="latitude" value="-18,9"></div>
-                        <div class="col-md"><label class="form-label" for="f10">Longitude</label><input
-                                class="form-control" type="text" id="f10" name="longitude" value="48,4"></div>
-                    </div>
-                    <div class="d-flex flex-wrap gap-2"><a class="btn btn-outline-secondary" href="#" data-demo>Ma
-                            position</a></div>
+          </div>
+
+          <div v-if="success" class="alert alert-success mb-0" role="status">{{ success }}</div>
+          <div v-if="!showForm">
+            <button type="button" class="btn btn-outline-secondary" @click="ouvrirFormulaire">+ Ajouter un événement</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Formulaire -->
+      <div v-if="showForm" class="card">
+        <div class="card-header fw-semibold">Nouvel événement</div>
+        <form ref="formRef" class="card-body d-grid gap-4 needs-validation" novalidate @submit.prevent="enregistrer">
+          <div class="d-grid gap-3">
+            <div class="fw-semibold">Événement</div>
+            <div class="row g-3">
+              <div class="col-md">
+                <label class="form-label" for="f2">Date de l'événement<span class="text-danger"> *</span></label>
+                <input id="f2" v-model="dateEvenement" class="form-control" type="date" required />
+              </div>
+              <div class="col-md">
+                <label class="form-label" for="f3">Protocole</label>
+                <div class="position-relative">
+                  <div class="input-group">
+                    <input
+                      id="f3" v-model="protocolInput" type="text" class="form-control"
+                      :class="{ 'is-valid': protocolSelected }"
+                      placeholder="Rechercher un protocole..." autocomplete="off"
+                      role="combobox" aria-autocomplete="list" aria-controls="protocol-list"
+                      :aria-expanded="protocolOpen"
+                      @input="onProtocolInput" @focus="onProtocolFocus"
+                      @blur="protocolOpen = false" @keydown="onProtocolKeydown"
+                    />
+                    <button v-if="protocolInput" type="button" class="btn btn-outline-secondary" aria-label="Effacer le protocole" @mousedown.prevent @click="clearProtocol">&times;</button>
+                  </div>
+                  <ul v-if="protocolOpen" id="protocol-list" class="list-group position-absolute w-100 shadow" style="z-index: 1050; max-height: 240px; overflow-y: auto" role="listbox">
+                    <li v-if="protocolLoading" class="list-group-item text-body-secondary">Recherche...</li>
+                    <li v-else-if="protocolResults.length === 0" class="list-group-item text-body-secondary">Aucun protocole trouvé</li>
+                    <template v-else>
+                      <li
+                        v-for="(p, i) in protocolResults" :key="p.protocolID"
+                        class="list-group-item list-group-item-action" :class="{ active: i === protocolActive }"
+                        role="option" :aria-selected="i === protocolActive" style="cursor: pointer"
+                        @mousedown.prevent @click="chooseProtocol(p)" @mouseenter="protocolActive = i"
+                      >
+                        {{ p.protocolName }}
+                      </li>
+                    </template>
+                  </ul>
                 </div>
+              </div>
             </div>
-            <div class="d-flex flex-wrap gap-2"><a class="btn btn-outline-secondary"
-                    href="/saisie/brouillons-hors-ligne" data-toast="Brouillon enregistré">Enregistrer le
-                    brouillon</a><button type="submit" class="btn btn-primary"
-                    data-next="/saisie/saisie-observations">Suivant</button></div>
+          </div>
+
+          <hr class="my-0" />
+
+          <div class="d-grid gap-3">
+            <div class="fw-semibold">Lieu</div>
+            <div class="d-grid gap-2">
+              <div class="d-flex flex-wrap gap-2">
+                <button v-if="!showLocationSearch" type="button" class="btn btn-outline-secondary" @click="openLocationSearch">
+                  {{ locationSelected ? 'Choisir un autre lieu' : 'Choisir un lieu existant' }}
+                </button>
+                <button v-else type="button" class="btn btn-outline-danger" @click="cancelLocationSearch">Annuler</button>
+                <button v-if="locationSelected && !showLocationSearch && !locationModified" type="button" class="btn btn-outline-secondary" @click="detachLocation">
+                  Ne plus réutiliser ce lieu
+                </button>
+              </div>
+
+              <div v-if="showLocationSearch" class="position-relative">
+                <input
+                  v-model="locationInput" type="text" class="form-control"
+                  placeholder="Rechercher par localité ou commune..." autocomplete="off"
+                  @input="onLocationInput" @keydown.esc="cancelLocationSearch" @keydown.enter.prevent
+                />
+                <ul v-if="locationOpen" class="list-group position-absolute w-100 shadow" style="z-index: 1050; max-height: 300px; overflow-y: auto">
+                  <li v-if="locationLoading" class="list-group-item text-body-secondary">Recherche...</li>
+                  <li v-else-if="!locationResults.length" class="list-group-item text-body-secondary">Aucun lieu trouvé</li>
+                  <template v-else>
+                    <li v-for="l in locationResults" :key="l.locationID" class="list-group-item list-group-item-action" style="cursor: pointer" @click="chooseLocation(l)">
+                      <div class="fw-semibold">{{ [l.locality, l.municipality].filter(Boolean).join(', ') || 'Lieu #' + l.locationID }}</div>
+                      <small class="text-body-secondary d-block">{{ locationPlace(l) || 'Province inconnue' }}</small>
+                      <small class="text-body-secondary d-block">{{ locationCoords(l) }}</small>
+                    </li>
+                  </template>
+                </ul>
+              </div>
+
+              <div v-if="locationSelected" class="alert py-2 mb-0" :class="locationModified ? 'alert-warning' : 'alert-info'">
+                <template v-if="locationModified">Vous avez modifié le lieu choisi : un nouveau lieu sera créé à l'enregistrement.</template>
+                <template v-else>Lieu existant sélectionné : il sera réutilisé tel quel. Modifiez un champ pour créer un nouveau lieu.</template>
+              </div>
+            </div>
+
+            <div class="row g-3">
+              <div class="col-md">
+                <label class="form-label" for="f5">Pays</label>
+                <select id="f5" v-model="paysSelected" class="form-select">
+                  <option :value="null">-- Choisir --</option>
+                  <option v-for="p in pays" :key="p.paysID" :value="p.paysID">{{ p.pays }}</option>
+                </select>
+              </div>
+              <div class="col-md">
+                <label class="form-label" for="f6">Province<span class="text-danger"> *</span></label>
+                <select id="f6" v-model="provinceSelected" class="form-select" required>
+                  <option :value="null" disabled>-- Choisir --</option>
+                  <option v-for="pr in provincesFiltrees" :key="pr.provinceID" :value="pr.provinceID">{{ pr.province }}</option>
+                </select>
+              </div>
+              <div class="col-md">
+                <label class="form-label" for="f7">Commune<span class="text-danger"> *</span></label>
+                <input id="f7" v-model="commune" class="form-control" type="text" required />
+              </div>
+            </div>
+
+            <div class="row g-3">
+              <div class="col-md">
+                <label class="form-label" for="f8">Localité</label>
+                <input id="f8" v-model="localite" class="form-control" type="text" />
+              </div>
+              <div class="col-md">
+                <label class="form-label" for="f9">Latitude</label>
+                <input id="f9" v-model="latitude" class="form-control" type="text" inputmode="decimal" placeholder="-18.9" />
+              </div>
+              <div class="col-md">
+                <label class="form-label" for="f10">Longitude</label>
+                <input id="f10" v-model="longitude" class="form-control" type="text" inputmode="decimal" placeholder="48.4" />
+              </div>
+            </div>
+
+            <div class="d-flex flex-wrap align-items-center gap-2">
+              <button type="button" class="btn btn-outline-secondary" :disabled="geoLoading" @click="useMyPosition">
+                {{ geoLoading ? 'Localisation...' : 'Ma position' }}
+              </button>
+              <small v-if="geoError" class="text-danger">{{ geoError }}</small>
+            </div>
+          </div>
+
+          <div v-if="error" class="alert alert-danger mb-0" role="alert">{{ error }}</div>
+
+          <div class="d-flex flex-wrap gap-2">
+            <button type="submit" class="btn btn-primary" :disabled="saving">
+              {{ saving ? 'Enregistrement...' : 'Enregistrer la ligne' }}
+            </button>
+            <button type="button" class="btn btn-outline-secondary" :disabled="saving" @click="fermerFormulaire">Fermer</button>
+          </div>
         </form>
-    
+      </div>
+    </template>
   </main>
 </template>

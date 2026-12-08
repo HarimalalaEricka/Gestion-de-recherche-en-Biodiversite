@@ -1,30 +1,36 @@
 package mg.nexora.biodiversity.service;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import mg.nexora.biodiversity.model.NucleotideAnalysis;
 import mg.nexora.biodiversity.repository.NucleotideAnalysisRepository;
+import mg.nexora.biodiversity.util.FilterSpec;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import jakarta.persistence.EntityNotFoundException;
 
 @Service
 @Transactional
-public class NucleotideAnalysisService {
+public class NucleotideAnalysisService extends SecuredService<NucleotideAnalysis> {
     private final NucleotideAnalysisRepository repository;
 
-    public NucleotideAnalysisService(NucleotideAnalysisRepository repository) {
+    public NucleotideAnalysisService(NucleotideAnalysisRepository repository, AccessGuard guard) {
+        super(repository, guard, "event.dataset.recherche", "nucleotideAnalysisID");
         this.repository = repository;
     }
 
-    @Transactional(readOnly = true)
-    public List<NucleotideAnalysis> findAll() {
-        return repository.findAll();
-    }
+    // @Transactional(readOnly = true)
+    // public List<NucleotideAnalysis> findAll() {
+    //     return repository.findAll();
+    // }
 
-    @Transactional(readOnly = true)
-    public Optional<NucleotideAnalysis> findById(Integer id) {
-        return repository.findById(id);
-    }
+    // @Transactional(readOnly = true)
+    // public Optional<NucleotideAnalysis> findById(Integer id) {
+    //     return repository.findById(id);
+    // }
 
     public NucleotideAnalysis save(NucleotideAnalysis entity) {
         return repository.save(entity);

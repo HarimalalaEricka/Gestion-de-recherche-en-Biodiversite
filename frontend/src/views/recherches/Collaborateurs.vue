@@ -149,9 +149,9 @@ async function fetchCollaborateurs() {
         const { items, total: t } = await getItems(
             'agent-recherches',
             {
-                rechercheID: props.idRecherche,
-                roleCollaboration: roleFiltre.value,  // "" est ignoré par getItems
-                statut: statutFiltre.value,           // "" est ignoré par getItems
+                "recherche.rechercheID": props.idRecherche,
+                roleCollaboration: roleFiltre.value,  
+                statut: statutFiltre.value,           
                 q: terme.value.trim(),
             },
             { page: page.value, perPage: perPage.value }
@@ -173,6 +173,7 @@ async function fetchCollaborateurs() {
         utilisateurs.value = map
         collaborators.value = items
         total.value = t
+        console.log(`Chargement des collaborateurs (page ${page.value}) :`, items.length, 'trouvés, total =', t)
     } catch (e) {
         if (id !== requestId) return
         console.error('Erreur chargement des collaborateurs :', e)

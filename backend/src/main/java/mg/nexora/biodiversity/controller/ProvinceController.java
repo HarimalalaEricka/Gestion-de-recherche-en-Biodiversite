@@ -1,11 +1,15 @@
 package mg.nexora.biodiversity.controller;
 
+import java.util.Map;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import mg.nexora.biodiversity.model.Province;
 import mg.nexora.biodiversity.service.ProvinceService;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 
 @RestController
 @RequestMapping("/api/provinces")
@@ -17,8 +21,8 @@ public class ProvinceController {
     }
 
     @GetMapping
-    public List<Province> findAll() {
-        return service.findAll();
+    public Page<Province> findAll(@RequestParam Map<String, String> params, Pageable pageable) {
+        return service.findAll(params, pageable);
     }
 
     @GetMapping("/{id}")
@@ -29,12 +33,14 @@ public class ProvinceController {
     }
 
     @PostMapping
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<Province> create(@RequestBody Province entity) {
         Province saved = service.save(entity);
         return ResponseEntity.status(HttpStatus.CREATED).body(saved);
     }
 
     @PutMapping("/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<Province> update(@PathVariable Integer id, @RequestBody Province entity) {
         if (service.findById(id).isEmpty()) {
             return ResponseEntity.notFound().build();
@@ -45,6 +51,7 @@ public class ProvinceController {
     }
 
     @PatchMapping("/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<Province> partialUpdate(@PathVariable Integer id, @RequestBody Province entity) {
         return service.partialUpdate(id, entity)
                 .map(ResponseEntity::ok)
@@ -52,6 +59,7 @@ public class ProvinceController {
     }
 
     @DeleteMapping("/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<Void> delete(@PathVariable Integer id) {
         if (service.findById(id).isEmpty()) {
             return ResponseEntity.notFound().build();
